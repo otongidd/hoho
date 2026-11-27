@@ -1,0 +1,2588 @@
+import * as audio from './audio.js';
+import * as store from './save.js';
+import * as online from './online.js';
+import { buatMalam, buatCameo, tanggal } from './bebas.js';
+
+const VERSI = '0.10.0';
+const $ = (id) => document.getElementById(id);
+// untuk elemen yang baru ditambahkan di versi baru: kalau HTML lama dari cache belum punya, pakai elemen kosong supaya game tidak macet
+const $$ = (id) => document.getElementById(id) || document.createElement('div');
+// Pengaman versi: kalau halaman HTML berbeda versi dengan JS, bersihkan cache lalu muat ulang sekali
+(() => {
+  const v = document.querySelector('meta[name="versi"]');
+  if (v && v.content === VERSI) return;
+  try { if (sessionStorage.getItem('warkop-samakan') === VERSI) return; sessionStorage.setItem('warkop-samakan', VERSI); } catch { return; }
+  const ulang = () => location.reload();
+  if (window.caches) caches.keys().then((k) => Promise.all(k.map((x) => caches.delete(x)))).then(ulang, ulang); else ulang();
+})();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rupiah = (n) => (n < 0 ? '−' : '') + 'Rp' + Math.abs(Math.round(n)).toLocaleString('id-ID');
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const NAMA = { pakde: 'Pakde', jali: 'Bang Jali', rina: 'Rina', dodi: 'Mas Dodi', sari: 'Teh Sari', darto: 'Pak Darto', bimo: 'Bimo', sosok: '???', kus: 'Mbah Kus', laras: 'Laras', rt: 'Pak RT', ijah: 'Bu Ijah', harjo: 'Pria Berjas', yoga: 'Yoga', fikri: 'Fikri', slamet: 'Pak Slamet',
+  nadia: 'Nadia', kus_muda: 'Kusno muda', harjo_muda: 'Harjo muda', arabika: 'Bu Arabika', ucup: 'Ucup' };
+// tokoh baru yang gambarnya belum ada memakai sprite pengganti (hapus dari daftar begitu gambarnya masuk)
+const PENGGANTI = {};
+const RESEP = {
+  kopi_hitam: { nama: 'Kopi Hitam', harga: 4000, need: ['kopi'], allow: [] },
+  kopi_susu: { nama: 'Kopi Susu', harga: 5000, need: ['kopi', 'susu'], allow: [] },
+  teh_manis: { nama: 'Teh Manis', harga: 3000, need: ['teh'], allow: [] },
+  es_teh: { nama: 'Es Teh', harga: 4000, need: ['teh', 'es'], allow: [] },
+  wedang_jahe: { nama: 'Wedang Jahe', harga: 5000, need: ['jahe'], allow: ['susu'] },
+  mi_rebus: { nama: 'Mi Rebus', harga: 11000, need: ['mi'], allow: ['telur', 'sawi', 'cabai'], wadah: 'mangkuk' },
+  mi_goreng: { nama: 'Mi Goreng', harga: 12000, need: ['mi'], allow: ['telur', 'sawi', 'cabai'], kering: true, wadah: 'mangkuk' },
+  // ----- menu baru (Malam Bebas) -----
+  kopi_hitam_es: { nama: 'Es Kopi Hitam', harga: 5000, need: ['kopi', 'es'], allow: [] },
+  kopi_susu_es: { nama: 'Es Kopi Susu', harga: 6000, need: ['kopi', 'susu', 'es'], allow: [] },
+  sevel: { nama: 'Sevel Stamina', harga: 6000, need: ['sevel'], allow: [] },
+  sevel_es: { nama: 'Es Sevel Stamina', harga: 7000, need: ['sevel', 'es'], allow: [] },
+  es_jeruk: { nama: 'Es Jeruk Seger', harga: 4000, need: ['jeruk', 'es'], allow: [] },
+  teh_tarik: { nama: 'Teh Tarik', harga: 6000, need: ['teh', 'susu'], allow: [] },
+  bubur_kh: { nama: 'Bubur Kacang Hijau', harga: 8000, need: ['kacang'], allow: [], wadah: 'mangkuk', bubur: true },
+  bubur_ketan: { nama: 'Bubur Ketan Hitam', harga: 8000, need: ['ketan'], allow: [], wadah: 'mangkuk', bubur: true },
+  bubur_campur: { nama: 'Bubur Kacang Ijo + Ketan', harga: 9000, need: ['kacang', 'ketan'], allow: [], wadah: 'mangkuk', bubur: true },
+  roti_coklat: { nama: 'Roti Bakar Cokelat', harga: 10000, need: ['roti', 'coklat'], allow: [], wadah: 'piring', roti: true },
+  roti_keju: { nama: 'Roti Bakar Keju', harga: 11000, need: ['roti', 'keju'], allow: [], wadah: 'piring', roti: true },
+  roti_srikaya: { nama: 'Roti Bakar Srikaya', harga: 10000, need: ['roti', 'srikaya'], allow: [], wadah: 'piring', roti: true },
+};
+// gambar sementara sampai aset baru selesai dibuat (hapus dari daftar ini begitu gambarnya ada)
+const SEMENTARA = {
+  g_jeruk: 'g_es',
+  // roti_* & panggang_1..6 sementara digambar kode (assets/racik), ganti dengan gambar B2/B3
+};
+const BELUM_ADA = new Set(Object.keys(SEMENTARA));
+const racikSrc = (n) => { const k = BELUM_ADA.has(n) ? SEMENTARA[n] : n; return k.includes('/') ? k : `assets/racik/${k}.webp`; };
+const bebasMenu = () => !!S && S.malam > BABAK1;
+// w = wadah tempat bahan ini muncul; buka = syarat bahan tersedia
+const BAHAN = [
+  { id: 'kopi', img: 'kopi_sachet', label: 'Kopi', w: 'gelas' }, { id: 'susu', img: 'susu_kental', label: 'Susu', w: 'gelas' },
+  { id: 'teh', img: 'teh_celup', label: 'Teh', w: 'gelas' }, { id: 'jahe', img: 'jahe', label: 'Jahe', w: 'gelas' },
+  { id: 'gula', img: 'gula', label: 'Gula +1', w: 'gelas mangkuk' }, { id: 'es', img: 'es_batu', label: 'Es', w: 'gelas' },
+  { id: 'sevel', img: 'sevel_sachet', label: 'Sevel', w: 'gelas', buka: () => bebasMenu() },
+  { id: 'jeruk', img: 'jeruk_saset', label: 'Jeruk', w: 'gelas', buka: () => bebasMenu() },
+  { id: 'mi', img: 'mi_instan', label: 'Mi', w: 'mangkuk' }, { id: 'telur', img: 'telur', label: 'Telur', w: 'mangkuk' },
+  { id: 'sawi', img: 'sawi', label: 'Sawi', w: 'mangkuk' }, { id: 'cabai', img: 'cabai', label: 'Cabai', w: 'mangkuk' },
+  { id: 'kacang', img: 'kacang_hijau', label: 'Kc. Ijo', w: 'mangkuk', buka: () => lv('panci') >= 1 },
+  { id: 'ketan', img: 'ketan_hitam', label: 'Ketan', w: 'mangkuk', buka: () => lv('panci') >= 1 },
+  { id: 'roti', img: 'roti_tawar', label: 'Roti', w: 'piring', buka: () => lv('panggangan') >= 1 }, { id: 'coklat', img: 'selai_coklat', label: 'Cokelat', w: 'piring', buka: () => lv('panggangan') >= 1 },
+  { id: 'keju', img: 'keju', label: 'Keju', w: 'piring', buka: () => lv('panggangan') >= 1 }, { id: 'srikaya', img: 'srikaya', label: 'Srikaya', w: 'piring', buka: () => lv('panggangan') >= 1 },
+];
+const LIGHT = { 7: 'rgba(255,235,210,.0)', 17: 'rgba(255,150,70,.16)', 22: 'rgba(120,90,160,.12)', 23: 'rgba(110,90,170,.16)', 0: 'rgba(80,80,160,.22)', 1: 'rgba(70,70,150,.27)',
+  2: 'rgba(50,60,140,.32)', 3: 'rgba(30,45,120,.38)', 4: 'rgba(110,130,190,.16)' };
+const DEJAVU = ['Eh… kok rasanya saya barusan ngomong gini ya, Mas?', 'Mas, kita pernah ketemu? Rasanya barusan banget…', 'Aneh. Kayak pernah duduk di sini, persis begini.'];
+let AIR_MIN = 72, AIR_MAX = 82, LAJU_AIR = 75;
+const MALAM_TERSEDIA = 7; // Babak 1 (malam bernaskah). Setelahnya: Malam Bebas + episode kasus.
+const BABAK1 = 7;
+const EPISODE_TERSEDIA = 0; // jumlah file data/ep-N.json yang sudah rilis (kasus). Diputar tiap Jumat & Minggu.
+// ---------- UPGRADE BERTINGKAT ----------
+// Tiap jalur punya level. Level 0 = belum punya. Harga & syarat reputasi naik per level.
+const UPG = {
+  termos: { nama: 'Termos', ket: 'Air lebih cepat + area hijau lebih lebar', lv: [
+    { nama: 'Termos Lama', img: 'termos' },
+    { nama: 'Termos Besar', img: 'termos_besar', harga: 35000 },
+    { nama: 'Termos Stainless', img: 'termos_stainless', harga: 70000, rep: 1 },
+    { nama: 'Ketel Listrik', img: 'ketel_listrik', harga: 120000, rep: 2 },
+    { nama: 'Dispenser Air Panas', img: 'dispenser', harga: 200000, rep: 3 }] },
+  gorengan: { nama: 'Gorengan', ket: 'Jual gorengan. Level naik = jenis baru & harga jual naik', mulai: 0, lv: [
+    { nama: 'Belum ada', img: 'rak_gorengan' },
+    { nama: 'Rak Gorengan', img: 'rak_gorengan', harga: 45000, info: 'Bakwan, pisang, tahu tempe · Rp2.000/biji' },
+    { nama: 'Rak + Cireng', img: 'cireng', harga: 60000, rep: 1, info: '+ Cireng · Rp2.500/biji' },
+    { nama: 'Rak + Risol', img: 'risol', harga: 100000, rep: 2, info: '+ Risol · Rp3.000/biji' }] },
+  kompor: { nama: 'Kompor', ket: 'Menu mi. Level naik = mi lebih mahal', mulai: 0, lv: [
+    { nama: 'Kompor Lama', img: 'kompor2' },
+    { nama: 'Kompor 2 Tungku', img: 'kompor2', harga: 80000, rep: 1, info: 'Buka Mi Goreng: pilihan 🔥 Goreng saat meracik mi' },
+    { nama: 'Kompor Besar', img: 'kompor_besar', harga: 150000, rep: 2, info: 'Mi Spesial: semua mi +Rp2.000' },
+    { nama: 'Panci Besar', img: 'panci', harga: 220000, rep: 3, info: 'Mi Jumbo: semua mi +Rp4.000' }] },
+  sendok: { nama: 'Takaran Gula', ket: 'Gula meleset sedikit tidak mengurangi bintang', mulai: 0, lv: [
+    { nama: 'Sendok Biasa', img: 'sendok' },
+    { nama: 'Toples Gula', img: 'toples_gula', harga: 30000, info: 'Gula meleset 1 sendok: bintang tetap utuh' },
+    { nama: 'Sendok Takar', img: 'sendok_takar', harga: 90000, rep: 2, info: 'Gula meleset 2 sendok pun tetap aman' }] },
+  kursi: { nama: 'Tempat Duduk', ket: 'Muat lebih banyak pelanggan per malam', mulai: 0, lv: [
+    { nama: 'Bangku Kayu', img: 'meja' },
+    { nama: 'Kursi Plastik', img: 'kursi', harga: 40000, info: '+1 pelanggan tiap malam' },
+    { nama: 'Meja Lipat', img: 'meja', harga: 80000, rep: 1, info: '+2 pelanggan tiap malam' },
+    { nama: 'Kipas Angin', img: 'kipas', harga: 130000, rep: 2, info: '+3 pelanggan tiap malam' }] },
+  panci: { nama: 'Panci Bubur', ket: 'Jual bubur kacang hijau & ketan hitam (tuang santan)', mulai: 0, lv: [
+    { nama: 'Belum ada', img: 'panci' },
+    { nama: 'Panci Bubur', img: 'panci', harga: 60000, rep: 1, info: 'Bubur kacang ijo, ketan hitam, campur · Rp8.000–9.000' }] },
+  panggangan: { nama: 'Panggangan Roti', ket: 'Jual roti bakar cokelat, keju, srikaya', mulai: 0, lv: [
+    { nama: 'Belum ada', img: 'panggangan' },
+    { nama: 'Panggangan Arang', img: 'panggangan', harga: 80000, rep: 1, info: 'Roti bakar · Rp10.000–11.000' }] },
+  pemasok: { nama: 'Langganan Pemasok', ket: 'Belanja sore lebih murah', mulai: 0, lv: [
+    { nama: 'Belum langganan', img: 'coolbox' },
+    { nama: 'Langganan Warung', img: 'coolbox', harga: 50000, info: 'Belanja −5%' },
+    { nama: 'Langganan Agen', img: 'coolbox', harga: 110000, rep: 2, info: 'Belanja −10%' },
+    { nama: 'Langganan Grosir', img: 'coolbox', harga: 200000, rep: 3, info: 'Belanja −20%' }] },
+};
+// Dekor: beli sekali, menambah reputasi tiap malam & ikut tampil di warkop
+const DEKOR = {
+  tv: { nama: 'TV Tabung Nyala', img: 'tv', harga: 30000, rep: 1, bonus: 2, desc: 'Pelanggan betah nonton bola.' },
+  tanaman: { nama: 'Tanaman Lidah Mertua', img: 'tanaman', harga: 25000, bonus: 1, desc: 'Warkop terasa lebih segar.' },
+  radio: { nama: 'Radio Jadul', img: 'radio', harga: 35000, rep: 1, bonus: 1, desc: 'Lagu lawas menemani begadang.' },
+  papan_menu: { nama: 'Papan Menu', img: 'papan_menu', harga: 45000, rep: 2, bonus: 2, desc: 'Pelanggan baru langsung tahu menunya.' },
+};
+const DISKON_PEMASOK = [0, 0.05, 0.1, 0.2];
+const HARGA_GORENGAN_LV = [0, 2000, 2500, 3000];
+const GORENGAN = [{ id: 'bakwan', label: 'Bakwan', lv: 1 }, { id: 'pisang_goreng', label: 'Pisang', lv: 1 }, { id: 'tahu_tempe', label: 'Tahu Tempe', lv: 1 }, { id: 'cireng', label: 'Cireng', lv: 2 }, { id: 'risol', label: 'Risol', lv: 3 }];
+const ZONA_GORENG = [[62, 82], [62, 82], [58, 85], [54, 88]]; // area matang per level kompor
+const ZONA_PANGGANG = [55, 80]; // area matang roti per sisi
+const MAHIR = 8, KILAT_PER_MALAM = 3; // ⚡ Racik Kilat: menu dikuasai setelah 8× bintang 3
+function kilatSisa() {
+  S.kilat = S.kilat && S.kilat.malam === S.malam ? S.kilat : { malam: S.malam, sisa: KILAT_PER_MALAM };
+  return S.kilat.sisa;
+}
+// Menu Spesial Minggu Ini: bergilir tiap 7 malam di antara menu yang sudah bisa dibuat. Harga ×1,5 & lebih sering dipesan.
+function menuBisa() {
+  if (!S) return [];
+  return Object.keys(RESEP).filter((id) => {
+    const r = RESEP[id];
+    if (id === 'mi_goreng') return punya('kompor2');
+    if (r.bubur) return lv('panci') >= 1;
+    if (r.roti) return lv('panggangan') >= 1;
+    if (r.need.includes('sevel') || r.need.includes('jeruk') || id === 'teh_tarik' || id.endsWith('_es') && id.startsWith('kopi')) return bebasMenu();
+    return true;
+  });
+}
+function menuSpesial() {
+  if (!S || S.malam <= BABAK1) return null;
+  const d = menuBisa(); if (!d.length) return null;
+  const minggu = Math.floor((S.malam - BABAK1 - 1) / 7);
+  return d[(minggu * 5 + 3) % d.length];
+}
+// Tantangan Harian (berdasar tanggal asli): satu misi kecil, hadiah Rp15.000 + reputasi.
+const TANTANGAN = [
+  { id: 'b3', teks: 'Sajikan 5 pesanan bintang 3', n: 5, cek: (it, h) => h.stars === 3 },
+  { id: 'es', teks: 'Sajikan 3 minuman es', n: 3, cek: (it, h) => /es/.test(h.dish) && h.stars >= 2 },
+  { id: 'kopi', teks: 'Sajikan 4 kopi (apa saja)', n: 4, cek: (it, h) => h.dish.startsWith('kopi') && h.stars >= 2 },
+  { id: 'mi', teks: 'Sajikan 2 mi yang pas', n: 2, cek: (it, h) => h.dish.startsWith('mi_') && h.stars >= 2 },
+  { id: 'spesial', teks: 'Sajikan 2× Menu Spesial', n: 2, cek: (it, h) => h.dish === menuSpesial() && h.stars >= 2 },
+  { id: 'teh', teks: 'Sajikan 3 minuman teh', n: 3, cek: (it, h) => h.dish.includes('teh') && h.stars >= 2 },
+  { id: 'hangat', teks: 'Sajikan 3 minuman hangat', n: 3, cek: (it, h) => ['kopi_hitam', 'kopi_susu', 'teh_manis', 'wedang_jahe', 'sevel', 'teh_tarik'].includes(h.dish) && h.stars >= 2 },
+];
+function tglKunci() { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
+function tantanganHariIni() {
+  if (!S || S.malam <= BABAK1) return null;
+  const k = tglKunci();
+  if (!S.tantangan || S.tantangan.tgl !== k) {
+    const daftar = TANTANGAN.filter((t) => t.id !== 'spesial' || menuSpesial()).filter((t) => t.id !== 'mi' || true);
+    S.tantangan = { tgl: k, id: daftar[k % daftar.length].id, n: 0, beres: false };
+  }
+  const t = TANTANGAN.find((x) => x.id === S.tantangan.id);
+  return t ? { ...t, ...S.tantangan, target: t.n } : null;
+}
+function majuTantangan(it, h) {
+  if (REPLAY) return;
+  const t = tantanganHariIni(); if (!t || t.beres || !t.cek(it, h)) return;
+  S.tantangan.n += 1;
+  if (S.tantangan.n >= t.target) {
+    S.tantangan.beres = true; S.uang += 15000; tambahRep(5);
+    setTimeout(() => { toast(`🎯 Tantangan Harian beres: ${t.teks}! +Rp15.000, reputasi +5`, 4500); audio.sfx.bintang(3); }, 1800);
+  } else if (S.tantangan.n === 1) setTimeout(() => toast(`🎯 ${t.teks} (${S.tantangan.n}/${t.target})`, 2000), 1600);
+}
+const TERMOS = [[72, 82, 75], [71, 83, 78], [70, 84, 82], [69, 85, 86], [68, 86, 90]]; // [min, max, laju]: area hijau melebar sedikit tiap level
+function lv(id) {
+  if (!S) return 0;
+  S.lv = S.lv || {};
+  // migrasi dari sistem lama (alat sekali beli)
+  if (S.lv[id] == null) {
+    const a = S.alat || {};
+    S.lv[id] = id === 'termos' ? (a.termos_besar ? 1 : 0) : id === 'gorengan' ? (a.rak_gorengan ? 1 : 0) : id === 'kompor' ? (a.kompor2 ? 1 : 0) : 0;
+  }
+  return S.lv[id];
+}
+// kompatibel dengan naskah lama: punya('rak_gorengan') dll.
+function punya(id) {
+  if (!S) return false;
+  if (id === 'termos_besar') return lv('termos') >= 1;
+  if (id === 'rak_gorengan') return lv('gorengan') >= 1;
+  if (id === 'kompor2') return lv('kompor') >= 1;
+  if (id === 'panci_bubur') return lv('panci') >= 1;
+  if (id === 'panggangan') return lv('panggangan') >= 1;
+  if (id === 'menu_baru') return bebasMenu();
+  if (id === 'dekor_pendukung' && S.cobaEmas === S.malam) return true;
+  return !!(S.alat && S.alat[id]);
+}
+function hargaMenu(id) { const r = RESEP[id]; if (!r) return 0; return Math.round((r.harga + (id.startsWith('mi_') ? [0, 0, 2000, 4000][lv('kompor')] : 0)) * (menuSpesial() === id ? 1.5 : 1) / 500) * 500; }
+function hargaBeli(k) { return Math.round((BELI[k].harga * (1 - DISKON_PEMASOK[lv('pemasok')])) / 50) * 50; }
+function hargaGorengan() { return HARGA_GORENGAN_LV[lv('gorengan')] || 2000; }
+// Reputasi: naik dari bintang racikan. Tiap tingkat membuka hal baru.
+// Kurva panjang: dirancang untuk ratusan malam (±25 reputasi per malam bebas).
+const REP = [{ nama: 'Gerobak', min: 0 }, { nama: 'Warung Tenda', min: 45 }, { nama: 'Warkop Langganan', min: 350 }, { nama: 'Warkop Kampung', min: 900 },
+  { nama: 'Warkop Kondang', min: 1700 }, { nama: 'Warkop Kecamatan', min: 2800 }, { nama: 'Warkop Kota', min: 4200 }, { nama: 'Warkop Legenda', min: 6000 }, { nama: 'Warkop Abadi', min: 8500 }];
+function levelRep(r = S.reputasi || 0) { let i = 0; REP.forEach((x, k) => { if (r >= x.min) i = k; }); return i; }
+function tambahRep(n) {
+  if (!S || S.malam < 4 || REPLAY || !n) return;
+  const lv = levelRep(); S.reputasi = (S.reputasi || 0) + n;
+  if (levelRep() > lv) setTimeout(() => { audio.sfx.bintang(3); toast(`⭐ Reputasi naik! Warkopmu sekarang: ${REP[levelRep()].nama}`, 4000); }, 1200);
+}
+function barRepTeks() { const i = levelRep(); return `Reputasi: ${REP[i].nama}`; }
+function barRep() {
+  const r = S.reputasi || 0, i = levelRep(r), cur = REP[i], nx = REP[i + 1];
+  const pct = nx ? Math.round(((r - cur.min) / (nx.min - cur.min)) * 100) : 100;
+  return `<div class="rep"><div class="rep-top"><b>🏮 ${cur.nama}</b><small>${nx ? `${r}/${nx.min} → ${nx.nama}` : 'Tingkat tertinggi'}</small></div><div class="rep-bar"><i style="width:${pct}%"></i></div></div>`;
+}
+function zonaAir() {
+  const t = lv('termos'), z0 = TERMOS[t] || TERMOS[0], info = UPG.termos.lv[t];
+  AIR_MIN = z0[0]; AIR_MAX = z0[1]; LAJU_AIR = z0[2];
+  const z = document.querySelector('#rc-gauge .zone'); z.style.bottom = AIR_MIN + '%'; z.style.height = (AIR_MAX - AIR_MIN) + '%';
+  $('rc-termos').src = `assets/items/${info.img}.webp`;
+  $('rc-termos').classList.toggle('besar', t >= 1);
+}
+// Harga beli stok (Belanja Sore). Gula dijual per bungkus kecil = 5 sendok.
+const BELI = {
+  kopi: { harga: 1500, satuan: 'sachet' }, susu: { harga: 1000, satuan: 'sachet' }, teh: { harga: 500, satuan: 'celup' },
+  jahe: { harga: 800, satuan: 'porsi' }, gula: { harga: 1000, satuan: 'bks (5 sdk)', isi: 5 }, es: { harga: 500, satuan: 'porsi' },
+  mi: { harga: 3000, satuan: 'bungkus' }, telur: { harga: 2000, satuan: 'butir' }, sawi: { harga: 500, satuan: 'ikat kecil' }, cabai: { harga: 300, satuan: 'porsi' },
+  sevel: { harga: 2000, satuan: 'sachet', alat: 'menu_baru' }, jeruk: { harga: 1000, satuan: 'saset', alat: 'menu_baru' },
+  kacang: { harga: 2500, satuan: 'porsi', alat: 'panci_bubur' }, ketan: { harga: 2500, satuan: 'porsi', alat: 'panci_bubur' },
+  roti: { harga: 2000, satuan: '2 lembar', alat: 'panggangan' }, coklat: { harga: 1500, satuan: 'porsi', alat: 'panggangan' },
+  keju: { harga: 2000, satuan: 'porsi', alat: 'panggangan' }, srikaya: { harga: 1500, satuan: 'porsi', alat: 'panggangan' },
+  gorengan: { harga: 1000, satuan: 'biji', img: 'bakwan', label: 'Gorengan', alat: 'rak_gorengan' },
+};
+const BOCORAN = { 2: 'Belanja Sore, Teh Sari, hujan deras, dan nasib kasbon Dodi.', 3: 'Pak Darto akhirnya datang. Pesanan makan + minum sekaligus.', 4: 'Pak Darto mau cerita semuanya. Upgrade warkop pertama.', 5: 'Warung Tenda, Mi Goreng, dan janji Pak Darto.', 6: 'Koin 1998 dan rahasia Pakde.', 7: 'Malam paling ramai. Malam ini harus selesai.' };
+
+let S = store.load();
+let SET = store.loadSetting();
+let curChar = null;
+let dejavuPending = false;
+let perluMuatUlang = false; // ada versi baru, muat ulang saat pemain kembali ke layar judul
+let visitCtx = { kasbon: false, stars: 0, dish: null, items: null };
+let deferredInstall = null;
+// Mode Ulang: memainkan ulang malam yang sudah selesai tanpa mengubah progres utama.
+let REPLAY = null; // berisi salinan progres utama saat mode ulang aktif
+function simpan() { if (!REPLAY) store.save(S); }
+
+// ---------- BOOT ----------
+if (S && S.notes && S.notes.mbah_kus && S.notes.mbah_kus.text.includes('~~Kalau dia')) {
+  S.notes.mbah_kus.text = S.notes.mbah_kus.text.replace('~~Kalau dia datang jam 03.33, buatkan yang biasa.~~', 'Kalau dia datang jam 03.33, buatkan ~~yang biasa~~.');
+  store.save(S);
+}
+applySetting();
+makeGrain();
+makeRain();
+initMeta();
+initInstall();
+registerSW();
+showTitle();
+document.addEventListener('pointerdown', () => audio.unlock(), { once: true });
+initOnline();
+
+function applySetting() {
+  document.documentElement.classList.toggle('teks-besar', !!SET.teksBesar);
+  document.documentElement.classList.toggle('hemat', !!SET.hemat);
+  audio.setVolume('sfx', SET.sfx); audio.setVolume('amb', SET.amb); audio.setVolume('musik', SET.musik ?? 0.6);
+}
+function getar(ms = 25) { if (SET.getar && navigator.vibrate) navigator.vibrate(ms); }
+function makeGrain() {
+  const c = document.createElement('canvas'); c.width = c.height = 160; const x = c.getContext('2d');
+  const d = x.createImageData(160, 160);
+  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  x.putImageData(d, 0, 0); $('grain').style.backgroundImage = `url(${c.toDataURL()})`;
+}
+function makeRain() {
+  const c = document.createElement('canvas'); c.width = c.height = 180; const x = c.getContext('2d');
+  x.lineCap = 'round';
+  for (let i = 0; i < 70; i++) {
+    const px = Math.random() * 180, py = Math.random() * 180, len = 8 + Math.random() * 14;
+    x.strokeStyle = `rgba(215,232,255,${0.25 + Math.random() * 0.45})`; x.lineWidth = Math.random() < 0.3 ? 1.6 : 1;
+    x.beginPath(); x.moveTo(px, py); x.lineTo(px - len * 0.18, py + len); x.stroke();
+  }
+  $('hujan').style.backgroundImage = `url(${c.toDataURL()})`;
+}
+function toast(msg, ms = 2400) {
+  const t = $('toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+function show(id, on = true) { $(id).hidden = !on; }
+
+// ---------- ONLINE (opsional) ----------
+const mulaiSesi = Date.now();
+async function initOnline() {
+  if (!online.aktif || store.UJI) return;
+  online.setVersi(VERSI);
+  // "Script error." tanpa nama file = error dari skrip luar (Google, ekstensi, browser bawaan app): tidak bisa dilacak, jangan dicatat
+  const ABAIKAN = /webkit\.messageHandlers|__firefox__|ethereum|__gCrWeb|Failed to start the audio device|Load failed|Failed to fetch|NetworkError|ResizeObserver loop|The play\(\) request was interrupted/;
+  const lapor = (pesan, lokasi) => { if (ABAIKAN.test(pesan)) return; online.track('error', S && S.malam, { pesan: (pesan + (lokasi ? ' @ ' + lokasi : '') + ' v' + VERSI).slice(0, 300) }); };
+  window.addEventListener('error', (e) => {
+    // error dari skrip yang disisipkan browser/aplikasi (bukan file .js game) tidak dicatat
+    if (!e.filename || !/\.js(\?|$)/.test(e.filename) || (e.message === 'Script error.' && !e.lineno)) return;
+    lapor(String(e.message || e.error), e.filename.split('/').pop() + ':' + e.lineno + ':' + e.colno);
+  });
+  window.addEventListener('unhandledrejection', (e) => lapor(String(e.reason && (e.reason.stack || e.reason)).split('\n').slice(0, 2).join(' | ')));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) online.track('sesi', S && S.malam, { detik: Math.round((Date.now() - mulaiSesi) / 1000) }); });
+  await online.init();
+  online.track('buka_game', S && S.malam);
+  cekHadiah();
+  if (online.pengguna() && sessionStorage.getItem('warkop-login')) { sessionStorage.removeItem('warkop-login'); syncSetelahLogin(); }
+  online.onAuth((ev, u, sebelum) => { if (u && !sebelum && sessionStorage.getItem('warkop-login')) { sessionStorage.removeItem('warkop-login'); syncSetelahLogin(); } });
+}
+function skor(x) { return x ? x.malam * 1000 + (x.selesai && x.selesai[x.malam] ? 500 : 0) + (x.visit || 0) : -1; }
+async function syncSetelahLogin() {
+  online.track('login', S && S.malam);
+  const c = await online.ambilCloud();
+  if (!c) { if (S) { await online.simpanCloud(S); toast('☁️ Masuk berhasil. Progresmu sekarang tersimpan di cloud.', 3500); } return; }
+  if (!S || skor(c.data) > skor(S)) {
+    bukaModal(`<h3>☁️ Progres di Cloud</h3>
+      <p>Ada progres tersimpan di akunmu: <b>Malam ${c.data.malam}</b>, uang ${rupiah(c.data.uang)}.<br>Di HP ini: <b>${S ? 'Malam ' + S.malam + ', uang ' + rupiah(S.uang) : 'belum ada'}</b>.</p>
+      <div class="set-grid"><button class="btn primary" id="cl-pakai">Pakai progres cloud</button><button class="btn" id="cl-hp">Pakai progres HP ini</button></div>`);
+    $('cl-pakai').onclick = () => { S = Object.assign(store.baru(), c.data); S.inVisit = false; store.save(S); show('modal', false); toast('Progres cloud dipakai.'); showTitle(); };
+    $('cl-hp').onclick = async () => { await online.simpanCloud(S); show('modal', false); toast('Progres HP ini disimpan ke cloud.'); };
+  } else { await online.simpanCloud(S); toast('☁️ Masuk berhasil. Progres tersinkron.', 3000); }
+}
+async function masukLama() {
+  try { sessionStorage.setItem('warkop-login', '1'); await online.masukGoogle(); }
+  catch (e) { sessionStorage.removeItem('warkop-login'); toast('Gagal masuk: ' + e.message, 4000); }
+}
+async function masuk() {
+  if (!online.adaGIS) return masukLama();
+  bukaModal(`<h3>☁️ Masuk dengan Google</h3>
+    <p class="set-note">Supaya progresmu aman di cloud dan bisa lanjut di HP lain. Kami hanya menyimpan email dan progres game.</p>
+    <div id="gis-btn" style="display:flex;justify-content:center;min-height:48px;margin:4cqw 0">Memuat tombol Google…</div>
+    <p class="set-note" style="text-align:center">Tombol tidak muncul? <a href="#" id="gis-lama">Coba cara lain</a></p>`);
+  $('gis-lama').onclick = (e) => { e.preventDefault(); masukLama(); };
+  try {
+    await online.tombolGoogle($('gis-btn'), {
+      onMulai: () => { sessionStorage.setItem('warkop-login', '1'); $('gis-btn').textContent = 'Sedang masuk…'; },
+      onOk: () => { if (document.getElementById('gis-btn')) show('modal', false); renderAkun(); },
+      onGagal: (e) => { sessionStorage.removeItem('warkop-login'); toast('Gagal masuk: ' + e.message, 4500); show('modal', false); },
+    });
+  } catch (e) { $('gis-btn').textContent = e.message; }
+}
+
+// ---------- META: judul tab & déjà vu ----------
+function initMeta() {
+  const asli = document.title;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && S && S.prologDone) document.title = 'Mas… masih di sana?';
+    else setTimeout(() => (document.title = asli), 1800);
+  });
+  if (S && S.inVisit) {
+    // Kembali ke awal kunjungan (cegah uang/bintang dobel), tapi ingat bahwa pemain "mengulang".
+    const dj = (S.dejavu || 0) + 1;
+    if (S._awal) { try { S = Object.assign(JSON.parse(S._awal), { _awal: S._awal }); } catch {} }
+    S.dejavu = dj; dejavuPending = true; simpan();
+  }
+}
+
+// ---------- PWA ----------
+function registerSW() {
+  if (!('serviceWorker' in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    // Jangan pernah memuat ulang di tengah permainan (dulu bikin pemain terlempar ke menu utama).
+    // Muat ulang hanya kalau sedang di layar judul; selain itu tunggu sampai pemain kembali ke judul.
+    if (!$('scr-title').hidden) { reloaded = true; location.reload(); } else perluMuatUlang = true;
+  });
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    // aplikasi terpasang jarang benar-benar ditutup: cek versi baru setiap kali dibuka lagi dari latar belakang
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+  }).catch(() => {});
+  try {
+    const lama = localStorage.getItem('warkop-versi');
+    if (lama && lama !== VERSI) setTimeout(() => toast(`✨ Game sudah diperbarui ke v${VERSI}`, 3000), 1200);
+    localStorage.setItem('warkop-versi', VERSI);
+  } catch {}
+}
+function initInstall() {
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; });
+}
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+function bisaPasang() { return !(matchMedia('(display-mode: standalone)').matches || navigator.standalone); }
+async function pasang() {
+  online.track('pasang', S && S.malam, { cara: deferredInstall ? 'prompt' : 'panduan' });
+  if (deferredInstall) {
+    deferredInstall.prompt();
+    const r = await deferredInstall.userChoice.catch(() => null); deferredInstall = null;
+    if (r && r.outcome === 'accepted') return;
+  }
+  panduanPasang();
+}
+// Panduan pasang sesuai browser yang sedang dipakai
+function panduanPasang() {
+  const ua = navigator.userAgent;
+  const inApp = /FBAN|FBAV|Instagram|Line\/|WhatsApp|TikTok|musical_ly|; wv\)/i.test(ua);
+  const android = /android/i.test(ua), samsung = /samsungbrowser/i.test(ua), crios = /crios/i.test(ua);
+  const langkah = (arr) => '<ol class="ps-ol">' + arr.map((x) => `<li>${x}</li>`).join('') + '</ol>';
+  let isi;
+  if (inApp) isi = `<p class="ps-warn">Kamu sedang membuka game dari dalam aplikasi lain (WA/IG/TikTok). Game hanya bisa dipasang dari <b>${isIOS ? 'Safari' : 'Chrome'}</b>.</p>
+      ${langkah([`Ketuk tombol di bawah untuk menyalin link.`, isIOS ? 'Buka <b>Safari</b>, tempel link di kolom alamat.' : 'Buka <b>Chrome</b>, tempel link di kolom alamat.', 'Setelah game terbuka, ketuk <b>Pengaturan → Pasang di HP</b> lagi.'])}
+      <button class="btn primary" id="ps-salin" style="width:100%">Salin Link Game</button>`;
+  else if (isIOS) isi = langkah([`Ketuk tombol <b>Bagikan</b> <span class="ps-ik">⬆️</span> ${crios ? 'di kanan atas (kolom alamat)' : 'di bagian bawah layar Safari'}.`, 'Gulir ke bawah, pilih <b>"Tambah ke Layar Utama"</b> <span class="ps-ik">➕</span>.', 'Ketuk <b>"Tambah"</b> di pojok kanan atas.', 'Selesai! Buka game dari ikon ☕ di layar HP-mu.']);
+  else if (samsung) isi = langkah(['Ketuk menu <b>☰</b> di kanan bawah.', 'Pilih <b>"Tambahkan halaman ke"</b> → <b>"Layar utama"</b>.', 'Ketuk <b>"Tambah"</b>.', 'Buka game dari ikon ☕ di layar HP-mu.']);
+  else if (android) isi = langkah(['Ketuk menu <b>⋮</b> (titik tiga) di kanan atas Chrome.', 'Pilih <b>"Instal aplikasi"</b> atau <b>"Tambahkan ke layar utama"</b>.', 'Ketuk <b>"Instal"</b>.', 'Buka game dari ikon ☕ di layar HP-mu.']);
+  else isi = langkah(['Di Chrome/Edge, klik ikon <b>pasang</b> <span class="ps-ik">⊕</span> di ujung kanan kolom alamat.', 'Klik <b>"Instal"</b>.', 'Game terbuka di jendela sendiri dan ada ikonnya di desktop.']) + '<p class="set-note">Main di HP lebih seru: buka link ini di HP-mu.</p>';
+  bukaModal(`<h3>📲 Pasang Game di HP</h3>
+    <div class="ps-untung"><span>⚡ Buka 1 ketukan dari layar HP</span><span>🖥️ Layar penuh, tanpa bilah browser</span><span>💾 Progres lebih aman</span><span>📶 Tetap bisa main tanpa internet</span></div>
+    <div class="set-sec">Caranya (${inApp ? 'buka di browser dulu' : isIOS ? 'iPhone' : samsung ? 'Samsung Internet' : android ? 'Chrome Android' : 'Komputer'})</div>${isi}
+    <p class="set-note">Gratis, ukurannya kecil, tidak lewat Play Store/App Store.</p>`);
+  if ($('ps-salin')) $('ps-salin').onclick = async () => { try { await navigator.clipboard.writeText(location.origin + '/'); toast('Link disalin. Tempel di ' + (isIOS ? 'Safari' : 'Chrome') + '.', 3500); } catch { toast(location.origin, 5000); } };
+}
+window.addEventListener('appinstalled', () => { online.track('terpasang', S && S.malam); toast('☕ Game terpasang! Buka dari ikon di layar HP-mu.', 4000); });
+
+// ---------- TITLE ----------
+
+function showTitle() {
+  if (perluMuatUlang) { perluMuatUlang = false; location.reload(); return; }
+  ['scr-prolog', 'scr-rekap', 'scr-penutup', 'scr-progres', 'scr-rumor', 'scr-belanja', 'hud', 'dialog', 'choices', 'racik'].forEach((i) => show(i, false));
+  show('scr-title');
+  const ada = S && S.prologDone;
+  const lanjut = $('btn-lanjut'), mulai = $('btn-mulai');
+  lanjut.hidden = !ada;
+  lanjut.textContent = 'Lanjutkan';
+  if (ada) { mulai.textContent = 'Mulai Baru dari Awal'; mulai.className = 'btn ghost'; }
+  else { mulai.textContent = 'Mulai Jaga Warkop'; mulai.className = 'btn primary'; }
+  delete mulai.dataset.yakin;
+  const info = $('title-progres');
+  if (ada) {
+    const n = Object.keys(S.notes || {}).length;
+    info.textContent = S.selesai[S.malam] ? `Malam ${S.malam} selesai · ${rupiah(S.uang)} · ${n} catatan` : `Sedang di Malam ${S.malam} · ${rupiah(S.uang)}`;
+    info.hidden = false;
+  } else info.hidden = true;
+  audio.ambience(false); audio.musik('judul');
+  $$('title-ver').textContent = 'v' + VERSI;
+  $('btn-pasang-judul').hidden = !bisaPasang() || !ada;
+  if (store.UJI) panelUji();
+  if (store.UJI) { window.__umum = tampilPengumuman; window.__dasbor = bukaDasbor; } // untuk uji tampilan
+  if (ada) setTimeout(cekBeruntun, 0); // tunggu semua data selesai dimuat
+  setTimeout(cekPengumuman, 800);
+  if (ada) setTimeout(() => { if ($('modal').hidden && !$('scr-title').hidden) infoPaket(); }, 2500);
+  setTimeout(tampilPendukungJudul, 0);
+}
+// Pendukung terbaru tampil pelan di layar judul (terlihat semua pemain), tanpa angka target
+async function tampilPendukungJudul() {
+  const el = $('title-pendukung'); if (!el || !online.aktif || store.UJI) return;
+  const d = await online.papan(); if (!d || !d.length) { el.hidden = true; return; }
+  el.innerHTML = `<span>☕ Pentraktir Kopi: ${d.slice(0, 12).map((x) => esc(x.nama)).join(' · ')}</span>`;
+  el.hidden = false; el.onclick = () => { audio.sfx.tap(); bukaPapan(); };
+}
+
+// ---------- MODE UJI (buka dengan ?uji di akhir alamat) ----------
+// Lompat ke malam mana saja dengan bekal yang wajar. Memakai simpanan terpisah.
+const FLAG_UJI = {
+  2: ['tutorial_done', 'sosok_benar'], 3: ['dodi_ijah', 'darto_ingat'], 4: ['sosok_to'], 5: ['darto_janji', 'promosi', 'katalog_kenal', 'katalog_m4'],
+  6: ['darto_cerita', 'warung_tenda'], 7: ['cucu', 'kucing_nama'], 8: ['loop_pecah', 'kopikita'],
+};
+function panelUji() {
+  let el = $('uji'); if (el) el.remove();
+  el = document.createElement('div'); el.id = 'uji';
+  el.innerHTML = `<b>🧪 MODE UJI</b><small>Simpanan terpisah. Progres asli aman.</small><div>${[1, 2, 3, 4, 5, 6, 7, 8, 12, 30].map((n) => `<button data-n="${n}">${n <= 7 ? 'Malam ' + n : 'Bebas ' + n}</button>`).join('')}</div><div>${[['menu', '🍞 Menu Baru'], ['s0', 'Saga B1'], ['s9', 'Saga B2'], ['s18', 'Saga B3'], ['s28', 'Saga B4'], ['s37', 'Saga B5']].map(([k, t]) => `<button data-k="${k}">${t}</button>`).join('')}</div>`;
+  $('scr-title').appendChild(el);
+  el.querySelectorAll('button').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.k, n = k ? 30 : +b.dataset.n;
+    S = store.baru(); S.prologDone = true; S.malam = n; S.fase = 'rumor';
+    S.uang = [0, 50000, 60000, 75000, 90000, 110000, 140000, 170000, 200000][Math.min(n, 8)] || 250000;
+    for (let m = 1; m < n; m++) { S.selesai[m] = true; (FLAG_UJI[m + 1] || []).forEach((f) => (S.flags[f] = true)); }
+    S.lv = { termos: n >= 6 ? 1 : 0, gorengan: n >= 5 ? 1 : 0, kompor: n >= 7 ? 1 : 0, sendok: 0, kursi: n >= 8 ? 1 : 0, pemasok: 0 };
+    if (n >= 7) S.alat = { kucing: true };
+    if (n >= 12) { S.lv = { termos: 2, gorengan: 2, kompor: 1, sendok: 1, kursi: 1, pemasok: 1 }; S.alat.tv = true; }
+    S.reputasi = n >= 30 ? 800 : n >= 12 ? 300 : [0, 0, 0, 0, 0, 34, 55, 90, 140][Math.min(n, 8)];
+    if (n >= 30) { S.uang = 600000; S.ulasan = Array.from({ length: 30 }, (_, i) => ({ b: i % 5 ? 5 : 4, t: 'Kopinya jujur, harganya juga jujur.', n: 'Bang Jali', m: n - 1 })); }
+    S.stok = { gula: 5, gorengan: n >= 5 ? 4 : 0 };
+    S.flags.tutorial_done = n > 1;
+    if (k === 'menu') {
+      // semua menu baru terbuka, stok penuh, menu dasar sudah "mahir" (tombol ⚡ Kilat muncul), pesanan menu baru & Jam Sibuk dipaksa sering
+      S.lv.panci = 1; S.lv.panggangan = 1; S.lv.kompor = 1; S.ujiMenu = true;
+      S.mahir = { kopi_hitam: 8, kopi_susu: 8, teh_manis: 8, es_teh: 8, wedang_jahe: 8 };
+      ['kopi', 'susu', 'teh', 'es', 'jahe', 'mi', 'telur', 'sawi', 'cabai', 'sevel', 'jeruk', 'kacang', 'ketan', 'roti', 'coklat', 'keju', 'srikaya'].forEach((x) => (S.stok[x] = 2)); S.stok.gula = 10;
+    } else if (k) { S.flags.teaser_kk = true; S.saga = { i: +k.slice(1), last: -99 }; }
+    store.save(S); toast(k === 'menu' ? 'Mode Uji: Menu Baru' : k ? 'Mode Uji: lompat ke saga' : `Mode Uji: mulai Malam ${n}`); mulaiMalam();
+  }));
+}
+$('btn-lanjut').onclick = () => {
+  audio.sfx.tap();
+  if (S.selesai && S.selesai[S.malam]) return adaMalam(S.malam + 1) ? malamBerikut() : papanProgres();
+  mulaiMalam();
+};
+$('btn-mulai').onclick = () => {
+  audio.sfx.tap();
+  if (S && S.prologDone) {
+    if ($('btn-mulai').dataset.yakin !== '1') { $('btn-mulai').dataset.yakin = '1'; $('btn-mulai').textContent = 'Yakin? Semua progres hilang. Tap lagi'; return; }
+    delete $('btn-mulai').dataset.yakin;
+  }
+  S = store.baru(); store.save(S); prolog();
+};
+$('btn-title-setting').onclick = () => { audio.sfx.tap(); bukaSetting(); };
+$('btn-pasang-judul').onclick = () => { audio.sfx.tap(); pasang(); };
+function adaMalam(n) { return n <= MALAM_TERSEDIA || n > BABAK1; }
+function malamBerikut() {
+  S.malam += 1; S.visit = 0; S.inVisit = false; S.fase = 'rumor'; S.hujan = false;
+  S.malamLog = store.baru().malamLog;
+  simpan();
+  show('scr-progres', false);
+  mulaiMalam();
+}
+
+// Papan progres: muncul setelah malam terakhir yang tersedia selesai
+function papanProgres() {
+  show('scr-title', false); show('scr-progres');
+  const n = Object.keys(S.notes || {}).length;
+  const R = S.riwayat || {};
+  let html = '';
+  if (S.malam > BABAK1) html += `<div class="pg-malam selesai"><span>✓</span><div><b>Babak 1: Malam yang Berulang</b><br><small>Malam 1–7 selesai</small></div></div>`;
+  for (let m = Math.max(1, S.malam > BABAK1 ? Math.max(BABAK1 + 1, S.malam - 2) : 1); m <= S.malam; m++) {
+    if (!S.selesai[m]) continue;
+    const r = R[m] || (m === S.malam ? S.malamLog : {}) || {};
+    html += `<div class="pg-malam selesai"><span>✓</span><div><b>Malam ${m}</b><br><small>Gelar: ${esc(r.gelar || '-')} · ${r.kasbon || 0} kasbon</small></div></div>`;
+  }
+  const next = S.malam + 1;
+  const bisa = adaMalam(next);
+  html += bisa
+    ? `<div class="pg-malam buka"><span>🌙</span><div><b>Malam ${next} sudah bisa dimainkan</b><br><small>${esc(BOCORAN[next] || (next > BABAK1 ? tanggal(next).teks + ' · ' + barRepTeks() : ''))}</small></div></div>`
+    : `<div class="pg-malam kunci"><span>🔒</span><div><b>Malam ${next} · segera hadir</b><br><small>${esc(BOCORAN[next] || '')}</small></div></div>`;
+  html += `<div class="rk-row"><span>Uang di laci</span><span>${rupiah(S.uang)}</span></div>
+    <div class="rk-row"><span>Halaman Buku Catatan</span><span>${n}</span></div>`;
+  if (!bisa) html += `<p class="pg-catatan">Progresmu tersimpan. Saat Malam ${next} rilis, tombol Lanjutkan langsung membawamu ke sana.</p>`;
+  $('pg-isi').innerHTML = html;
+  $('pg-lanjut').hidden = !bisa;
+  $('pg-lanjut').textContent = `Lanjut ke Malam ${next}`;
+}
+$('pg-lanjut').onclick = () => { audio.sfx.tap(); malamBerikut(); };
+$('pg-buku').onclick = () => $('btn-buku').onclick();
+$('pg-lencana').onclick = () => { audio.sfx.tap(); bukaLencana(); };
+$('pg-papan').onclick = () => { audio.sfx.tap(); bukaPapan(); };
+$('btn-papan-judul').onclick = () => { audio.sfx.tap(); bukaPapan(); };
+$('pg-ulang').onclick = () => { audio.sfx.tap(); mulaiUlang(); };
+$('pg-kembali').onclick = () => { audio.sfx.tap(); showTitle(); };
+
+function mulaiUlang() {
+  REPLAY = JSON.parse(JSON.stringify(S));
+  S = Object.assign(store.baru(), { prologDone: true, notes: JSON.parse(JSON.stringify(REPLAY.notes || {})), dejavu: REPLAY.dejavu, selesai: {}, fase: 'buka' });
+  S.flags.tutorial_done = true; S.flags.loop = (REPLAY.flags.loop || 0) + 1;
+  show('scr-progres', false);
+  mulaiMalam();
+}
+function selesaiUlang() {
+  // catatan baru dari jalur cerita lain ikut tersimpan; uang & progres utama tidak berubah
+  const notesBaru = S.notes;
+  S = REPLAY; REPLAY = null;
+  S.notes = Object.assign({}, notesBaru, S.notes); // catatan progres utama tetap jadi acuan
+  S.flags.loop = (S.flags.loop || 0) + 1;
+  store.save(S);
+}
+
+// ---------- PROLOG ----------
+async function prolog() {
+  show('scr-title', false); show('scr-prolog');
+  let selesai;
+  const akhir = new Promise((r) => (selesai = r));
+  // tombol Lewati langsung aktif, bahkan saat gambar masih dimuat
+  $('pr-skip').onclick = (e) => { e.stopPropagation(); selesai(); };
+  $('scr-prolog').onclick = null;
+  $('pr-text').textContent = 'Memuat…'; $('pr-text').className = '';
+  (async () => {
+    const data = await (await fetch('data/prolog.json')).json();
+    await preload(data.panels.map((p) => p.img), 10000);
+    let i = 0, sibuk = false;
+    const render = async () => {
+      const p = data.panels[i]; sibuk = true;
+      await loadImg(p.img).catch(() => {});
+      const img = $('pr-img'); // gambar & teks diganti bersamaan
+      img.src = p.img; img.style.animation = 'none'; void img.offsetWidth; img.style.animation = '';
+      $('pr-text').textContent = p.text; $('pr-text').className = p.surat ? 'surat' : '';
+      audio.sfx.halaman(); sibuk = false;
+    };
+    $('scr-prolog').onclick = (e) => {
+      if (e.target.id === 'pr-skip' || sibuk) return;
+      i++; if (i >= data.panels.length) selesai(); else render();
+    };
+    render();
+  })();
+  await akhir;
+  $('scr-prolog').onclick = null;
+  S.prologDone = true; simpan(); online.track('prolog_selesai', 1);
+  show('scr-prolog', false);
+  mulaiMalam();
+}
+
+// ---------- MALAM ----------
+let DATA = null;
+let CURHAT = null;
+const DATAS = {};
+let curVisit = '', choiceNo = 0;
+let SAGA = null;
+async function sagaBeat(n) {
+  if (REPLAY || !S.flags.teaser_kk) return null;
+  if (!SAGA) try { SAGA = await (await fetch('data/saga.json')).json(); } catch { SAGA = []; return null; }
+  const g = S.saga || { i: 0, last: -99 };
+  const b = SAGA[g.i];
+  if (!b || n - g.last < (b.jeda || 4)) return null;
+  return b;
+}
+async function muatMalam(n) {
+  if (DATAS[n]) return DATAS[n];
+  if (n <= BABAK1) DATAS[n] = await (await fetch(`data/malam-${n}.json`)).json();
+  else {
+    // setelah Babak 1: tiap Jumat & Minggu putar episode kasus berikutnya (kalau sudah rilis), selain itu Malam Bebas
+    const hari = tanggal(n).hari, ep = (S.ep || 0) + 1;
+    if (ep <= EPISODE_TERSEDIA && (hari === 'Jumat' || hari === 'Minggu')) { DATAS[n] = await (await fetch(`data/ep-${ep}.json`)).json(); DATAS[n].episode = ep; }
+    else {
+      if (!CURHAT) try { CURHAT = await (await fetch('data/curhat.json')).json(); } catch { CURHAT = {}; }
+      const sesiBerikut = (who) => { const arr = CURHAT[who] || [], i = (S.curhat || {})[who] || 0; return arr[i] && n >= arr[i].min ? Object.assign({ who, idx: i }, arr[i]) : null; };
+      DATAS[n] = buatMalam(n, S, { punya, levelRep, lv, rating, sesiBerikut, resep: RESEP, menuBisa, menuSpesial, tantangan: tantanganHariIni });
+      // cameo Pentraktir Kopi (sudah diputuskan & disimpan di awal malam, jadi tetap sama walau game dimuat ulang)
+      if (S.cameo && S.cameo.n === n && S.cameo.nama) { const v = DATAS[n].visits; v.splice(Math.max(1, v.length - 2), 0, buatCameo(n, S.cameo)); }
+      // Saga KopiKita: satu babak cerita tiap beberapa malam, mulai malam setelah teaser
+      const beat = await sagaBeat(n);
+      if (beat) {
+        const v = DATAS[n].visits, pos = Math.max(1, Math.min(v.length - 1, Math.round(v.length * (beat.posisi || 0.6))));
+        v.splice(pos, 0, { id: 'saga-' + beat.id, jam: beat.jam || (v[pos] && v[pos].jam) || '01.00', steps: [...beat.steps, { t: 'saga' }] });
+        if (beat.wa) DATAS[n].rumor.pesan.push(...beat.wa);
+        if (beat.judul) DATAS[n].visits[0].steps.push({ t: 'say', who: 'narasi', text: `📖 ${beat.judul}` });
+      }
+    }
+  }
+  return DATAS[n];
+}
+const TAMU = ['tamu_pria', 'tamu_hijab', 'tamu_wanita'];
+async function pilihCameo() {
+  if (REPLAY || store.UJI && !location.search.includes('cameo') || S.malam <= BABAK1 || (S.cameo && S.cameo.n === S.malam) || S.visit > 0) return;
+  S.cameo = { n: S.malam };
+  try {
+    if (online.aktif && Math.random() < 0.35) {
+      const d = await Promise.race([online.papan(), new Promise((r) => setTimeout(() => r(null), 2500))]);
+      const daftar = (d || []).filter((x) => { const n = String(x.nama || '').trim(); return n && n.length <= 24; });
+      if (daftar.length) {
+        const p = daftar[Math.floor(Math.random() * daftar.length)], nama = String(p.nama).trim();
+        // karakter pilihan pentraktir; kalau belum memilih, tetap sama untuk nama yang sama
+        let h = 0; for (const ch of nama) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        S.cameo = { n: S.malam, nama, who: TAMU.includes(p.karakter) ? p.karakter : TAMU[h % TAMU.length] };
+      }
+    }
+  } catch {}
+  simpan();
+}
+async function mulaiMalam() {
+  show('scr-title', false); show('hud'); renderHud();
+  await pilihCameo();
+  DATA = await muatMalam(S.malam);
+  const siap = preload(gambarMalam(DATA));
+  const lambat = setTimeout(() => toast('Menyiapkan warkop…', 8000), 400);
+  await siap; clearTimeout(lambat); show('toast', false);
+  audio.unlock(); audio.ambience(true); audio.setKucing(punya('kucing'));
+  setHujan(!!S.hujan); suasanaMusik();
+  if (S.visit === 0 && DATA.rumor && (!S.fase || S.fase === 'rumor')) {
+    setJam('07.00'); await rumorPagi(DATA.rumor); S.fase = 'belanja'; simpan();
+  }
+  if (S.visit === 0 && DATA.belanja && S.fase === 'belanja') {
+    setJam('17.00');
+    if (DATA.katalog && !REPLAY && !S.flags['katalog_kenal' + (DATA.katalog.id || '')]) { await runSteps(DATA.katalog.intro); if (curChar) await leave({}); S.flags['katalog_kenal' + (DATA.katalog.id || '')] = true; simpan(); }
+    await belanjaSore(DATA.belanja); S.fase = 'buka'; simpan();
+  }
+  if (REPLAY && S.visit === 0) {
+    await say({ who: 'narasi', text: 'Rasanya… kamu pernah mengalami malam ini. Persis seperti ini.' });
+  }
+  if (S.visit === 0 && !REPLAY) online.track('malam_mulai', S.malam);
+  if (S.visit === 0 && !REPLAY && !S.malamLog.bonusRep) {
+    let b = punya('kucing') ? 2 : 0; Object.entries(DEKOR).forEach(([id, d]) => { if (punya(id)) b += d.bonus; });
+    if (b) { S.malamLog.bonusRep = b; tambahRep(b); toast(`🏮 Dekorasi & Si Oren bikin pelanggan betah: reputasi +${b}`, 3000); }
+    simpan();
+  }
+  hiasWarkop();
+  for (let i = S.visit; i < DATA.visits.length; i++) {
+    const v = DATA.visits[i];
+    curVisit = v.id; choiceNo = 0;
+    setJam(v.jam);
+    S.visit = i; S.inVisit = false; S._awal = null; S._awal = JSON.stringify(S); S.inVisit = true; simpan();
+    visitCtx = { kasbon: false, stars: 0, dish: null, items: null, gorengan: 0, cameo: v.cameo || null };
+    if (v.cameo) NAMA[v.steps[0].who] = v.cameo;
+    await runSteps(v.steps);
+    if (curChar) await leave({});
+    S.visit = i + 1; S.inVisit = false; simpan();
+  }
+  rekap();
+}
+
+function jamDinding(h, m) {
+  const el = $('jam-dinding');
+  el.querySelector('.jam').style.transform = `rotate(${(h % 12) * 30 + m * 0.5}deg)`;
+  el.querySelector('.menit').style.transform = `rotate(${m * 6}deg)`;
+}
+jamDinding(3, 0); // sejak Mbah Kus hilang, jam dinding berhenti di 03.00
+requestAnimationFrame(() => requestAnimationFrame(() => $('jam-dinding').classList.add('siap')));
+function setJam(jam) {
+  $('hud-jam').textContent = jam;
+  const h = parseInt(jam, 10);
+  $('light').style.background = LIGHT[h] || LIGHT[22];
+}
+// tampilan warkop ikut naik kelas
+function hiasWarkop() {
+  const sc = $('scene');
+  // latar berganti sesuai tingkat reputasi: Gerobak → Warung Tenda → Warkop Langganan → Warkop Kampung ke atas
+  const t = Math.min(3, levelRep()), bg = t ? `assets/bg/warkop_${t}.webp` : 'assets/bg/warkop.webp', mj = t ? `assets/bg/meja_${t}.webp` : 'assets/bg/meja.webp';
+  if (!$('bg').src.endsWith(bg)) { $('bg').src = bg; $('meja').src = mj; }
+  sc.classList.toggle('rep1', false);
+  sc.classList.toggle('rep2', levelRep() >= 2);
+  sc.classList.toggle('tv-on', punya('tv'));
+  const emas = punya('dekor_pendukung');
+  sc.classList.toggle('pendukung', emas);
+  ['dk-spanduk', 'dk-oren', 'dk-bingkai'].forEach((id) => { const el = $(id); if (el) el.hidden = !emas; });
+  if (emas) $$('dk-spanduk-teks').textContent = (S.spanduk || 'Warkop Mbah Kus').slice(0, 24);
+  ['tanaman', 'radio', 'papan_menu'].forEach((id) => { const el = $('dk-' + id); if (el) el.hidden = !punya(id); });
+}
+function renderHud() {
+  $('hud-uang').textContent = rupiah(S.uang);
+  const r = rating(); $('hud-rating').hidden = r == null; if (r != null) $('hud-rt').textContent = '★ ' + r.toFixed(1).replace('.', ',');
+}
+// ---------- RATING ULASAN "PETAKITA" (mulai setelah Babak 1) ----------
+const ULASAN = {
+  5: ['Kopinya jujur, harganya juga jujur. Langganan!', 'Penjaganya hafal pesanan saya. Serem tapi enak.', 'Tempat terbaik buat kabur dari kenyataan jam 2 pagi.', 'Gorengannya anget, obrolannya lebih anget.', 'Nggak ada wifi, tapi koneksi sama penjaganya kuat.', 'Lebih enak dari kopi kekinian yang harganya 35 ribu.', 'Datang buat ngopi, pulang bawa solusi hidup.', 'Kucingnya ramah, kopinya ramah, dompet juga ramah.'],
+  4: ['Enak, cuma gulanya beda dikit.', 'Mantap. Kursinya aja kurang banyak.', 'Kopinya oke, nyamuknya juga oke (banyak).', 'Lumayan banget buat begadang.', 'Pelayanan cepat, rasa pas. Kurang dikit lagi bintang lima.'],
+  3: ['Biasa aja. Tapi penjaganya ramah.', 'Pesanan agak meleset, tapi masih saya habiskan.', 'Rasanya kayak kopi buatan mantan: niatnya ada.'],
+  2: ['Pesanan saya salah. Kecewa dikit.', 'Kemanisan, kayak omongan sales.', 'Nunggu lama, hasilnya kurang pas.'],
+  1: ['Saya pesan teh, dapatnya entah apa.', 'Kecewa. Tapi besok mungkin balik lagi, soalnya cuma ini yang buka jam segini.', 'Minta kasbon ditolak. Hati saya ikut pahit.'],
+};
+function rating(list = S && S.ulasan) { if (!list || !list.length) return null; return list.reduce((a, x) => a + x.b, 0) / list.length; }
+function tulisUlasan() {
+  if (!S || REPLAY || S.malam <= BABAK1 || !curChar || curChar === 'sosok') return;
+  const st = visitCtx.items && visitCtx.items.length > 1 ? Math.min(...visitCtx.items.map((x) => x.stars)) : visitCtx.stars;
+  let b = [1, 3, 4, 5][st] ?? 3;
+  if (st === 3 && Math.random() < 0.15) b = 4;
+  if (visitCtx.gorenganMeleset) b -= 1;
+  if (visitCtx.tolak) b -= 1;
+  b = Math.max(1, Math.min(5, b));
+  const pool = visitCtx.tolak && b <= 2 ? [ULASAN[1][2]] : ULASAN[b];
+  S.ulasan = S.ulasan || [];
+  const sebelum = rating();
+  S.ulasan.push({ b, t: pool[Math.floor(Math.random() * pool.length)], n: NAMA[curChar] || 'Pelanggan', m: S.malam });
+  S.ulasan = S.ulasan.slice(-50);
+  if (!S.flags.petakita) { S.flags.petakita = true; setTimeout(() => audio.sfx.notif(), 1500); setTimeout(() => toast('📍 Warkopmu sekarang terdaftar di PetaKita! Pelanggan mulai menulis ulasan. Jaga ratingnya.', 4500), 1500); }
+  S.malamLog.rtAwal = S.malamLog.rtAwal ?? sebelum;
+  renderHud();
+}
+// ---------- PAKET PENTRAKTIR KOPI ----------
+const PAKET = [
+  ['assets/items/lampu_emas.webp', 'Lampu Emas'], ['assets/ui/spanduk.webp', 'Spanduk nama warkopmu'],
+  ['assets/items/tatakan_emas.webp', 'Tatakan emas'], ['assets/items/oren_emas.webp', 'Kucing berlonceng emas'],
+  ['assets/items/bingkai_foto.webp', 'Foto kenangan di dinding'], ['assets/chars/tamu_hijab_senang.webp', 'Namamu jadi pelanggan di game semua pemain'],
+  ['assets/lencana/pendukung.webp', 'Lencana + nama di daftar'], ['✨', 'Bingkai emas kartu & rekap'],
+];
+const paketHTML = () => `<div class="paket">${PAKET.map(([g, t]) => `<div>${g.length < 4 ? `<span class="em">${g}</span>` : `<img src="${g}" alt="" loading="lazy">`}${t}</div>`).join('')}</div>`;
+function adalahPentraktir() { return !!(S && S.alat && S.alat.dekor_pendukung); }
+// sekali saja setelah update: pentraktir diberi tahu hadiah barunya, yang belum diberi kenalan paketnya
+function infoPaket() {
+  if (!S || REPLAY || store.UJI || S.malam < 3 || !online.aktif || S.flags.info_paket) return false;
+  S.flags.info_paket = true; simpan();
+  if (adalahPentraktir()) {
+    bukaModal(`<h3>✨ Paket Pentraktir kamu bertambah!</h3><p>Terima kasih sudah mentraktir kopi. Sebagai balasan, warkopmu sekarang dapat:</p>${paketHTML()}
+      <p class="set-note">Namamu juga bisa mampir sebagai pelanggan di warkop pemain lain ☕</p>
+      <button class="btn primary" id="ip-spanduk">✏️ Tulis nama di spanduk</button><button class="btn" id="ip-cameo">🎭 Pilih nama & karakter cameo</button><button class="btn ghost-d" onclick="document.getElementById('modal').hidden=true">Nanti</button>`);
+    $('ip-spanduk').onclick = () => gantiSpanduk();
+    $('ip-cameo').onclick = () => ubahCameo();
+  } else {
+    bukaModal(`<h3>☕ Baru: Paket Pentraktir Kopi</h3><p>Game ini gratis dan dibuat sendirian. Kalau kamu suka, traktir kopi developer sekali saja, warkopmu langsung dapat:</p>${paketHTML()}
+      <p class="set-note">Semua hiasan, tidak mengubah tingkat kesulitan. Traktiran berapa pun dapat paket lengkap, otomatis.</p>
+      <button class="btn primary" id="ip-lihat">Lihat caranya</button><button class="btn ghost-d" onclick="document.getElementById('modal').hidden=true">Nanti saja</button>`);
+    $('ip-lihat').onclick = () => { online.track('cta_emas', S.malam, { tahap: 'info_paket' }); bukaPapan(); };
+  }
+  return true;
+}
+async function ubahCameo() {
+  bukaModal(`<h3>🎭 Nama & karakter cameo</h3><p class="set-note">Begini kamu muncul di daftar Pentraktir Kopi dan saat mampir sebagai pelanggan di warkop pemain lain.</p>
+    <div class="set-sec">Nama tampilan</div><div class="pp-tukar"><input id="uc-nama" maxlength="24" placeholder="Memuat…"></div>
+    <div class="set-sec">Pilih karakter</div><div class="uc-pilih">${TAMU.map((t) => `<button class="uc-kar" data-k="${t}"><img src="assets/chars/${t}_senang.webp" alt=""></button>`).join('')}</div>
+    <button class="btn primary" id="uc-simpan">Simpan</button><p class="set-note" id="uc-info"></p>`);
+  let pilih = null;
+  const tandai = () => document.querySelectorAll('.uc-kar').forEach((b) => b.classList.toggle('on', b.dataset.k === pilih));
+  document.querySelectorAll('.uc-kar').forEach((b) => (b.onclick = () => { pilih = b.dataset.k; tandai(); audio.sfx.tap(); }));
+  const d = await online.dataPentraktir().catch(() => null);
+  if (!document.getElementById('uc-nama')) return;
+  $('uc-nama').placeholder = 'Nama kamu';
+  if (d) { $('uc-nama').value = d.nama || ''; pilih = d.karakter || null; tandai(); }
+  else $('uc-info').textContent = 'Data traktiranmu belum ditemukan. Pastikan game dibuka di HP yang sama saat traktir atau menukar kode.';
+  if (d && d.baru) $('uc-info').textContent = 'Kamu sudah menukar kode hadiah. Tulis namamu supaya muncul di daftar Pentraktir Kopi.';
+  $('uc-simpan').onclick = async () => {
+    const nama = $('uc-nama').value.trim();
+    if (!nama) { toast('Nama belum diisi'); return; }
+    $('uc-simpan').disabled = true;
+    try {
+      const n = await online.ubahPentraktir(nama, pilih);
+      if (n > 0) { audio.sfx.bintang(3); toast('✨ Tersimpan. Terima kasih sudah traktir ☕', 3000); $('modal').hidden = true; }
+      else $('uc-info').textContent = 'Data traktiranmu belum ditemukan di HP ini. Minta @ahmddzul mengganti namamu.';
+    } catch (e) { $('uc-info').textContent = 'Gagal menyimpan: ' + e.message; }
+    if ($('uc-simpan')) $('uc-simpan').disabled = false;
+  };
+}
+function gantiSpanduk() {
+  bukaModal(`<h3>✏️ Tulisan spanduk</h3><p class="set-note">Muncul di spanduk atap warkopmu. Maksimal 24 huruf.</p>
+    <div class="pp-tukar"><input id="sp-teks" maxlength="24" value="${esc(S.spanduk || 'Warkop Mbah Kus')}"><button class="btn primary" id="sp-simpan">Simpan</button></div>`);
+  $('sp-simpan').onclick = () => { S.spanduk = $('sp-teks').value.trim().slice(0, 24) || 'Warkop Mbah Kus'; simpan(); hiasWarkop(); $('modal').hidden = true; toast('Spanduk terpasang 🎉'); };
+}
+
+// ---------- TAWARAN LAMPU EMAS (coba gratis 1 malam → pasang permanen) ----------
+function tawarEmas(avg) {
+  const el = $('rk-emas'); el.innerHTML = '';
+  if (REPLAY || !online.aktif || (S.alat && S.alat.dekor_pendukung) || S.malam < 3) return;
+  const habisCoba = S.cobaEmas === S.malam;
+  const boleh = !habisCoba && avg >= 2.5 && S.malam - (S.ctaTerakhir || 0) >= 3 && S.malam >= (S.ctaTunda || 0);
+  if (!habisCoba && !boleh) return;
+  const bukti = '<small class="em-bukti" id="em-bukti"></small>';
+  el.innerHTML = habisCoba
+    ? `<div class="em-card"><b>✨ Suka warkop emasnya?</b><p>Malam ini kamu mencoba Paket Pentraktir. Pasang <b>permanen</b> dengan traktir kopi developer:</p>${paketHTML()}${bukti}
+       <div class="em-aksi"><button class="btn primary" id="em-ya">☕ Pasang Permanen</button><button class="btn ghost-d" id="em-nanti">Nanti saja</button></div></div>`
+    : `<div class="em-card"><b>✨ Warkopmu makin ramai!</b><p>Mau coba <b>Paket Pentraktir</b>? Lampu emas, spanduk, Si Oren, tatakan emas, semuanya terpasang <b>gratis</b> di malam berikutnya.</p>${bukti}
+       <div class="em-aksi"><button class="btn primary" id="em-ya">Coba Gratis 1 Malam</button><button class="btn ghost-d" id="em-nanti">Nanti saja</button></div></div>`;
+  S.ctaTerakhir = S.malam; simpan();
+  online.track('cta_emas', S.malam, { tahap: habisCoba ? 'tawar_pasang' : 'tawar_coba' });
+  online.papan().then((d) => { const b = $('em-bukti'); if (b && d && d.length >= 3) b.textContent = `${d.length} pemain sudah jadi pendukung ☕`; });
+  $('em-ya').onclick = () => {
+    audio.sfx.tap();
+    if (habisCoba) { online.track('cta_emas', S.malam, { tahap: 'klik_pasang' }); show('scr-rekap', false); bukaPapan(); const t = new MutationObserver(() => { if ($('modal').hidden) { t.disconnect(); show('scr-rekap'); } }); t.observe($('modal'), { attributes: true, attributeFilter: ['hidden'] }); return; }
+    S.cobaEmas = S.malam + 1; simpan(); online.track('cta_emas', S.malam, { tahap: 'klik_coba' });
+    el.innerHTML = '<div class="em-card"><b>✨ Siap!</b><p>Paket Pentraktir terpasang sepanjang malam berikutnya.</p></div>';
+  };
+  $('em-nanti').onclick = () => { audio.sfx.tap(); S.ctaTunda = S.malam + 7; simpan(); el.innerHTML = ''; };
+}
+function bintangHTML(r) { return [1, 2, 3, 4, 5].map((i) => `<i class="${r >= i - 0.25 ? 'on' : r >= i - 0.75 ? 'half' : ''}">★</i>`).join(''); }
+function bukaPetaKita() {
+  const L = S.ulasan || [], r = rating() || 0;
+  const dist = [5, 4, 3, 2, 1].map((k) => { const n = L.filter((x) => x.b === k).length; return `<div class="pk-dist"><span>${k}</span><div><i style="width:${L.length ? (n / L.length) * 100 : 0}%"></i></div></div>`; }).join('');
+  const warna = ['#e57373', '#64b5f6', '#81c784', '#ffb74d', '#ba68c8', '#4db6ac'];
+  const kartu = L.slice().reverse().slice(0, 15).map((x, i) => `<div class="pk-ulas"><div class="pk-av" style="background:${warna[x.n.length % warna.length]}">${esc(x.n.replace(/^(Bang|Mas|Pak|Teh|Bu) /, '')[0])}</div>
+    <div><b>${esc(x.n)}</b><div class="pk-st">${bintangHTML(x.b)} <small>${S.malam - x.m === 0 ? 'malam ini' : (S.malam - x.m) + ' malam lalu'}</small></div><p>${esc(x.t)}</p></div></div>`).join('');
+  bukaModal(`<div class="pk"><div class="pk-head"><span class="pk-logo">📍 PetaKita</span><h3>Warkop Mbah Kus</h3><small>Warung kopi · Buka 22.00–04.00</small></div>
+    <div class="pk-skor"><div><b>${r.toFixed(1).replace('.', ',')}</b><div class="pk-st besar">${bintangHTML(r)}</div><small>${L.length} ulasan terakhir</small></div><div class="pk-dists">${dist}</div></div>
+    <p class="set-note">Rating = rata-rata 50 ulasan terakhir. ≥4,5: pelanggan makin ramai. Di bawah 3,5: warkop mulai sepi.</p>
+    <div class="pk-list">${kartu || '<p class="set-note">Belum ada ulasan.</p>'}</div></div>`);
+}
+$('hud-rating').onclick = () => { audio.sfx.halaman(); bukaPetaKita(); };
+
+const LEWATI_PERGI = new Set(['say', 'order', 'choice', 'pay', 'kasbon', 'gorengan', 'curhat', 'uang', 'ulasan', 'akrab', 'rep', 'tipx', 'note']);
+async function runSteps(steps) { for (const st of steps || []) { if (visitCtx.pergi && LEWATI_PERGI.has(st.t)) continue; await runStep(st); } }
+async function runStep(st) {
+  switch (st.t) {
+    case 'say': return say(st);
+    case 'enter': return enter(st);
+    case 'leave': return leave(st);
+    case 'order': return order(st);
+    case 'choice': return choice(st);
+    case 'pay': return pay(st);
+    case 'kasbon': return kasbon(st);
+    case 'note': return note(st);
+    case 'flag': S.flags[st.set] = true; return;
+    case 'saga': if (!REPLAY) { S.saga = { i: (S.saga ? S.saga.i : 0) + 1, last: S.malam }; simpan(); } return;
+    case 'kilas': $('scene').classList.toggle('kilas', !!st.on); return sleep(st.on ? 900 : 400);
+    case 'hati': if (!REPLAY) { S.hati = (S.hati || 0) + (st.n || 1); if ((st.n || 1) > 0) toast('💗', 900); } return;
+    case 'if': {
+      const ok = st.flag ? !!S.flags[st.flag] : st.hati != null ? (S.hati || 0) >= st.hati : st.alat ? punya(st.alat) : st.reputasi != null ? (S.reputasi || 0) >= st.reputasi : false;
+      return runSteps(ok ? st.then : st.else);
+    }
+    case 'gorengan': return gorengan(st);
+    case 'curhat': return curhat(st);
+    case 'cg': return adeganCG(st);
+    case 'kabar': return kabarUpdate();
+    case 'gelap': $('scene').classList.toggle('gelap', !!st.on); return st.on ? sleep(600) : undefined;
+    case 'uang': if (!REPLAY) addUang(st.n, st.label || ''); return sleep(500);
+    case 'tipx': S.malamLog.tipX = st.n; return;
+    case 'ulasan': if (!REPLAY && S.malam > BABAK1) { (st.list || [st]).forEach((u) => { S.ulasan = (S.ulasan || []).concat({ b: u.b, t: u.text, n: u.n, m: S.malam }).slice(-50); }); renderHud(); } return;
+    case 'rep': tambahRep(st.n || 1); return;
+    case 'alat': if (!REPLAY) { S.alat = S.alat || {}; S.alat[st.id] = true; simpan(); } return;
+    case 'akrab': S.akrab[st.who] = (S.akrab[st.who] || 0) + (st.n || 1); return;
+    case 'flicker': return flicker();
+    case 'hujan': S.hujan = !!st.on; setHujan(S.hujan); return;
+    case 'jamDinding': jamDinding(st.h, st.m); return sleep(st.m ? 1600 : 0);
+  }
+}
+
+// --- karakter ---
+function charSrc(who, ex) { return `assets/chars/${PENGGANTI[who] || who}_${ex || 'netral'}.webp`; }
+async function enter(st) {
+  const el = $('char');
+  curChar = st.who;
+  const src = charSrc(st.who, st.ex);
+  await loadImg(src).catch(() => {});
+  el.src = src;
+  el.classList.toggle('eerie', !!st.eerie);
+  if (st.eerie) { audio.eerie(true); $('light').style.background = 'rgba(20,80,80,.42)'; jamDinding(3, 33); }
+  else if (st.who !== 'sosok' && st.who !== 'narasi' && !REPLAY) audio.sfx.bel();
+  suasanaMusik();
+  await el.decode().catch(() => {});
+  el.classList.remove('breath'); void el.offsetWidth;
+  el.classList.add('on');
+  await sleep(450);
+  el.classList.add('breath');
+}
+async function leave(st) {
+  const el = $('char');
+  if (st.instant) { el.style.transition = 'none'; el.classList.remove('on', 'breath'); void el.offsetWidth; el.style.transition = ''; }
+  else { el.classList.remove('on', 'breath'); await sleep(450); }
+  el.removeAttribute('src');
+  if (el.classList.contains('eerie')) { audio.eerie(false); el.classList.remove('eerie'); setJam($('hud-jam').textContent); jamDinding(3, 0); }
+  hideDish();
+  curChar = null;
+  suasanaMusik();
+}
+function setEx(ex) {
+  if (!curChar || !ex) return;
+  const src = charSrc(curChar, ex);
+  const el = $('char');
+  if (el.getAttribute('src') === src) return;
+  el.src = src; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+}
+
+// --- dialog ---
+let lastSay = null;
+function say(st) {
+  return new Promise(async (resolve) => {
+    // déjà vu: pelanggan merasa pernah mengalami ini (pemain reload di tengah kunjungan)
+    if (dejavuPending && st.who !== 'narasi' && st.who !== 'sosok' && st.who === curChar) {
+      dejavuPending = false;
+      await say({ who: st.who, ex: 'kaget', text: DEJAVU[Math.max(0, ((S.dejavu || 1) - 1)) % DEJAVU.length] });
+      if (S.dejavu >= 3 && !S.flags.dejavu_sadar) {
+        S.flags.dejavu_sadar = true;
+        await say({ who: 'narasi', text: 'Ada yang aneh. Setiap kamu kembali, mereka seperti… ingat sedikit.' });
+      }
+    }
+    if (st.who === curChar) setEx(st.ex);
+    const d = $('dialog');
+    const narasi = st.who === 'narasi';
+    d.className = narasi ? 'narasi' : (st.who === 'sosok' ? 'eerie' : '');
+    $('dlg-name').textContent = narasi ? '' : (st.name || NAMA[st.who] || st.who);
+    if (!narasi && st.name && visitCtx.cameo) $('dlg-name').insertAdjacentHTML('beforeend', ' <small class="tag-pentraktir">☕ Pentraktir Kopi</small>');
+    show('dialog'); audio.duck(true);
+    lastSay = { name: narasi ? '' : (st.name || NAMA[st.who] || st.who), text: st.text };
+    if (st.quote) S.malamLog.quoteCandidate = { who: NAMA[st.who] || st.who, text: st.text };
+    // pengaman: dialog tanpa teks dulu membuat kotak dialog macet (tidak bisa diketuk). Tampilkan "…" dan laporkan sumbernya.
+    if (typeof st.text !== 'string') {
+      online.track('error', S && S.malam, { pesan: ('Dialog tanpa teks: ' + JSON.stringify({ who: st.who, ex: st.ex, ch: curChar, v: S && S.visit, dj: S && S.dejavu })).slice(0, 300) + ' v' + VERSI });
+      st = Object.assign({}, st, { text: st.text == null ? '…' : String(st.text) });
+    }
+    const el = $('dlg-text'); const full = st.text; let i = 0, typing = true;
+    const speed = SET.hemat ? 8 : 22;
+    el.textContent = '';
+    const tick = () => { if (!typing) return; i += 1; el.textContent = full.slice(0, i); if (i < full.length) setTimeout(tick, speed); else typing = false; };
+    tick();
+    d.onclick = () => {
+      if (typing) { typing = false; el.textContent = full; return; }
+      audio.sfx.tap(); d.onclick = null; resolve();
+    };
+  });
+}
+// ---------- SESI CURHAT ----------
+const GAYA = { dengar: '👂 ', saran: '💡 ', tanya: '❓ ', hibur: '😄 ' };
+const PSIKOLOG = [[3, 'Pendengar Warkop'], [8, 'Psikolog Tanpa Izin Praktik'], [15, 'Konselor Jam 2 Pagi'], [25, 'Tempat Pulang Semua Orang']];
+function curhat(st) {
+  return new Promise(async (resolve) => {
+    if (REPLAY) return resolve();
+    toast(`🛋️ Sesi curhat: ${st.judul}`, 2200);
+    await runSteps(st.cerita);
+    const box = bukaPilihan();
+    const kepala = document.createElement('div'); kepala.className = 'ch-tip'; kepala.textContent = 'Pilih cara menanggapi. Seperti psikolog: kadang didengar lebih penting dari dinasihati.';
+    box.prepend(kepala);
+    st.opsi.slice().sort(() => Math.random() - 0.5).forEach((o) => {
+      const b = document.createElement('button'); b.textContent = (GAYA[o.gaya] || '') + o.label.replace(/^\w+( balik)?: /, '');
+      b.onclick = async () => {
+        audio.sfx.tap(); box.innerHTML = ''; show('choices', false);
+        online.track('pilihan', S.malam, { kunci: `curhat-${st.who}-${st.idx}`, label: o.label.slice(0, 80) });
+        S.akrab[st.who] = (S.akrab[st.who] || 0) + [-1, 1, 3][o.nilai];
+        tambahRep(o.nilai);
+        await runSteps(o.next);
+        if (o.nilai === 2) {
+          audio.sfx.bintang(3); fxBintang(3);
+          const sebelum = S.psikolog || 0; S.psikolog = sebelum + 1; S.malamLog.curhatBaik = (S.malamLog.curhatBaik || 0) + 1;
+          const naik = PSIKOLOG.find(([n]) => n === S.psikolog);
+          if (naik) setTimeout(() => toast(`🏅 Gelar baru: "${naik[1]}"`, 4000), 800); else toast('Tanggapan yang pas. Keakraban naik.', 2200);
+        } else toast(o.nilai ? 'Lumayan. Mungkin ada cara yang lebih pas.' : 'Kurang pas. Dia jadi sedikit tertutup.', 2400);
+        S.curhat = S.curhat || {}; S.curhat[st.who] = st.idx + 1;
+        const nama = NAMA[st.who] || st.who, lama = (S.notes['curhat_' + st.who] && S.notes['curhat_' + st.who].text) || '';
+        await note({ id: 'curhat_' + st.who, title: 'Curhat ' + nama, text: (lama ? lama + '\n' : '') + `• ${st.judul}: ${st.catatan}` });
+        simpan(); resolve();
+      };
+      box.appendChild(b);
+    });
+  });
+}
+function hideDialog() { show('dialog', false); audio.duck(false); }
+
+function bukaPilihan() {
+  const box = $('choices'); box.innerHTML = '';
+  hideDialog();
+  if (lastSay) { const h = document.createElement('div'); h.className = 'ch-head'; h.innerHTML = (lastSay.name ? `<b>${esc(lastSay.name)}:</b> ` : '') + esc(lastSay.text); box.appendChild(h); }
+  show('choices');
+  return box;
+}
+function choice(st) {
+  return new Promise((resolve) => {
+    const kunci = `m${S.malam}-${curVisit}-${choiceNo++}`;
+    const box = bukaPilihan();
+    // opsi bertanda `catatan` hanya muncul kalau halaman itu sudah ada di Buku Catatan
+    st.opsi.filter((o) => !o.catatan || S.notes[o.catatan]).forEach((o) => {
+      const b = document.createElement('button'); b.textContent = (o.catatan ? '📖 ' : '') + o.label;
+      b.onclick = async () => {
+        audio.sfx.tap(); getar(15);
+        if (!REPLAY) online.track('pilihan', S.malam, { kunci, label: o.label.slice(0, 80) });
+        box.innerHTML = ''; show('choices', false);
+        for (const [k, v] of Object.entries(o.akrab || {})) S.akrab[k] = (S.akrab[k] || 0) + v;
+        if (o.flag) S.flags[o.flag] = true;
+        await runSteps(o.next);
+        resolve();
+      };
+      box.appendChild(b);
+    });
+  });
+}
+
+async function note(st) {
+  const baru = !S.notes[st.id];
+  S.notes[st.id] = { title: st.title, text: st.text };
+  if (baru) S.malamLog.catatanBaru = (S.malamLog.catatanBaru || 0) + 1;
+  simpan();
+  $('btn-buku').classList.add('baru');
+  audio.sfx.halaman();
+  toast(baru ? `📖 Buku Catatan: "${st.title}"` : `📖 Catatan "${st.title}" diperbarui`);
+}
+
+async function flicker() {
+  hideDialog();
+  $('scene').classList.add('flicker'); audio.sfx.kedip(); getar(60);
+  await sleep(1350);
+  $('scene').classList.remove('flicker');
+}
+
+// --- uang & kasbon ---
+function addUang(n, label) {
+  S.uang += n; S.malamLog.pendapatan += n; renderHud();
+  const f = document.createElement('div'); f.className = 'fx-uang'; f.textContent = `+${rupiah(n)}${label ? ' ' + label : ''}`;
+  $('fx').appendChild(f); setTimeout(() => f.remove(), 1500);
+  audio.sfx.koin();
+}
+async function pay(st) {
+  S.malamLog.pelanggan += 1;
+  tulisUlasan();
+  if (visitCtx.kasbon) { simpan(); return; }
+  if (visitCtx.gorengan) { addUang(visitCtx.gorengan * hargaGorengan(), 'gorengan'); await sleep(500); }
+  if (visitCtx.items && visitCtx.items.length > 1) {
+    let n = 0;
+    visitCtx.items.forEach((x) => { const h = hargaMenu(x.ideal); n += x.stars === 0 ? Math.round(h / 2 / 500) * 500 : h; });
+    addUang(n);
+    if (visitCtx.items.every((x) => x.stars === 3)) { await sleep(500); addUang(1000 * (S.malamLog.tipX || 1), 'tip'); }
+    if (visitCtx.bonusTip) { await sleep(500); addUang(2000, 'bonus'); }
+  if (visitCtx.cepat) { await sleep(500); addUang(1000, 'tip cepat'); }
+    simpan(); return;
+  }
+  const harga = hargaMenu(visitCtx.ideal || st.dish);
+  let n = visitCtx.stars === 0 ? Math.round(harga / 2 / 500) * 500 : harga;
+  addUang(n);
+  if (visitCtx.stars === 3) { await sleep(500); addUang(1000 * (S.malamLog.tipX || 1), 'tip'); }
+  if (visitCtx.bonusTip) { await sleep(500); addUang(2000, 'bonus'); }
+  if (visitCtx.cepat) { await sleep(500); addUang(1000, 'tip cepat'); }
+  simpan();
+}
+function kasbon(st) {
+  return new Promise(async (resolve) => {
+    await runSteps(st.tanya);
+    const hargaKasbon = (st.dishes || [st.dish]).reduce((a, d) => a + hargaMenu(d), 0);
+    const box = bukaPilihan();
+    const opsi = [
+      { label: `Izinkan kasbon (${rupiah(hargaKasbon)})`, izin: true },
+      { label: 'Tolak halus', izin: false },
+    ];
+    opsi.forEach((o) => {
+      const b = document.createElement('button'); b.textContent = o.label;
+      b.onclick = async () => {
+        audio.sfx.tap(); box.innerHTML = ''; show('choices', false);
+        if (!REPLAY) online.track('pilihan', S.malam, { kunci: `m${S.malam}-${curVisit}-kasbon`, label: o.izin ? 'Izinkan kasbon' : 'Tolak kasbon' });
+        if (o.izin) {
+          visitCtx.kasbon = true;
+          S.kasbon.push({ who: st.who, nominal: hargaKasbon, malam: S.malam });
+          S.akrab[st.who] = (S.akrab[st.who] || 0) + 3; S.malamLog.kasbon += 1; S.flags['kasbon_' + st.who] = true;
+          await runSteps(st.izin);
+        } else {
+          S.akrab[st.who] = (S.akrab[st.who] || 0) - 1; visitCtx.tolak = true;
+          await runSteps(st.tolak);
+        }
+        resolve();
+      };
+      box.appendChild(b);
+    });
+  });
+}
+
+// ---------- HUJAN ----------
+function setHujan(on) { $('hujan').classList.toggle('on', on); audio.hujan(on); suasanaMusik(); }
+// lagu latar mengikuti suasana: misteri (Sosok/Pak Harjo) > hujan > malam ramai > malam biasa
+const EV_RAMAI = ['gajian', 'nobar', 'hajatan', 'agustusan', 'akustik', 'kreator'];
+function suasanaMusik() {
+  if (!S || $('hud').hidden) return;
+  const misteri = curChar === 'sosok' || curChar === 'harjo' || $('char').classList.contains('eerie');
+  audio.musik(misteri ? 'misteri' : S.hujan ? 'hujan' : DATA && EV_RAMAI.includes(DATA.event) ? 'ramai' : 'malam');
+}
+
+// ---------- RUMOR PAGI (grup WA di HP) ----------
+function rumorPagi(r) {
+  return new Promise(async (resolve) => {
+    hideDialog();
+    $('wa-grup').textContent = r.grup; $('wa-tgl').textContent = r.tanggal;
+    const isi = $('wa-isi'); isi.innerHTML = ''; show('wa-tutup', false);
+    show('scr-rumor'); audio.sfx.notif();
+    for (const m of r.pesan) {
+      const ketik = document.createElement('div'); ketik.className = 'wa-ketik'; ketik.textContent = `${m.dari} sedang mengetik…`;
+      isi.appendChild(ketik); await sleep(SET.hemat ? 200 : 700); ketik.remove();
+      const d = document.createElement('div'); d.className = 'wa-pesan';
+      d.innerHTML = `<b>${esc(m.dari)}</b><span>${esc(m.teks)}</span><i>${esc(m.jam)}</i>`;
+      isi.appendChild(d); audio.sfx.tap(); getar(15); isi.scrollTop = isi.scrollHeight;
+      await sleep(SET.hemat ? 150 : 450);
+    }
+    show('wa-tutup');
+    $('wa-tutup').onclick = async () => {
+      audio.sfx.tap(); show('scr-rumor', false);
+      await runSteps(r.setelah);
+      resolve();
+    };
+  });
+}
+
+// ---------- BELANJA SORE ----------
+function belanjaSore(cfg) {
+  return new Promise((resolve) => {
+    hideDialog();
+    S.stok = S.stok || {};
+    const beli = {}; Object.keys(BELI).forEach((k) => (beli[k] = 0));
+    $('bl-intro').textContent = cfg.pengantar;
+    const list = $('bl-list'); list.innerHTML = '';
+    const total = () => Object.entries(beli).reduce((a, [k, n]) => a + n * hargaBeli(k), 0);
+    const adaKatalog = S.malam >= 4 && !REPLAY;
+    $('bl-katalog').hidden = !adaKatalog;
+    $('bl-katalog').onclick = () => { audio.sfx.halaman(); katalogPakde(() => { bangun(); render(); }); };
+    const render = () => {
+      list.querySelectorAll('.bl-row').forEach((row) => {
+        const k = row.dataset.id, n = beli[k], punya = S.stok[k] || 0;
+        row.querySelector('.bl-n').textContent = n;
+        row.querySelector('.bl-punya').textContent = `Punya: ${punya}${k === 'gula' ? ' sdk' : ''}`;
+        row.querySelector('.bl-min').disabled = n === 0;
+        row.querySelector('.bl-plus').disabled = total() + hargaBeli(k) > S.uang;
+        row.classList.toggle('dipilih', n > 0);
+      });
+      $('bl-total').textContent = rupiah(total());
+      $('bl-sisa').textContent = rupiah(S.uang - total());
+    };
+    const bangun = () => {
+      list.innerHTML = '';
+      Object.entries(BELI).forEach(([k, b]) => {
+        if (b.alat && !punya(b.alat)) return;
+        const bh = BAHAN.find((x) => x.id === k) || { img: b.img, label: b.label };
+        const row = document.createElement('div'); row.className = 'bl-row'; row.dataset.id = k;
+        row.innerHTML = `<img src="assets/items/${bh.img}.webp" alt=""><div class="bl-nama"><b>${bh.label.replace(' +1', '')}</b><small>${rupiah(hargaBeli(k))} / ${b.satuan}${lv('pemasok') ? ' 🏷️' : ''}</small><small class="bl-punya"></small></div>
+          <button class="bl-min" aria-label="Kurangi">−</button><span class="bl-n">0</span><button class="bl-plus" aria-label="Tambah">+</button>`;
+        row.querySelector('.bl-min').onclick = () => { beli[k] = Math.max(0, beli[k] - 1); audio.sfx.tap(); render(); };
+        row.querySelector('.bl-plus').onclick = () => { if (total() + hargaBeli(k) <= S.uang) { beli[k]++; audio.sfx.koin(); getar(8); } render(); };
+        list.appendChild(row);
+      });
+    };
+    bangun();
+    $('bl-saran').onclick = () => {
+      audio.sfx.halaman();
+      // saran = target stok; yang sudah punya tidak dibeli lagi. Pilihan manual pemain TIDAK dihapus (hanya ditambah kalau kurang).
+      let tambah = 0;
+      for (const [k, n] of Object.entries(cfg.saran)) {
+        if (!BELI[k] || (BELI[k].alat && !punya(BELI[k].alat))) continue;
+        const isi = BELI[k].isi || 1, perlu = Math.ceil(Math.max(0, n * isi - (S.stok[k] || 0)) / isi);
+        while (beli[k] < perlu && total() + hargaBeli(k) <= S.uang) { beli[k]++; tambah++; }
+      }
+      render();
+      toast(tambah ? 'Pakde: "' + (cfg.kataPakde || 'Secukupnya aja dulu.') + '"' : 'Pakde: "Stokmu sudah cukup buat malam ini. Nggak usah belanja lagi."', 3500);
+    };
+    $('bl-buka').onclick = () => {
+      const t = total();
+      if (t === 0 && !$('bl-buka').dataset.yakin) { $('bl-buka').dataset.yakin = '1'; $('bl-buka').textContent = 'Yakin tanpa belanja? Tap lagi'; return; }
+      delete $('bl-buka').dataset.yakin; $('bl-buka').textContent = 'Buka Warkop';
+      for (const [k, n] of Object.entries(beli)) S.stok[k] = (S.stok[k] || 0) + n * (BELI[k].isi || 1);
+      S.uang -= t; S.malamLog.modal = (S.malamLog.modal || 0) + t; renderHud();
+      if (t) { audio.sfx.koin(); toast(`Belanja ${rupiah(t)}. Stok siap!`); }
+      show('scr-belanja', false); simpan(); resolve();
+    };
+    render(); show('scr-belanja');
+    if (adaKatalog && cfg.bukaKatalog && !S.flags['katalog_m' + S.malam]) { S.flags['katalog_m' + S.malam] = true; katalogPakde(() => { bangun(); render(); }); }
+  });
+}
+
+// ---------- KATALOG PAKDE: UPGRADE & DEKOR ----------
+function katalogPakde(selesai) {
+  const tombol = (key, harga, rep, label) => {
+    if (rep && levelRep() < rep) return `<span class="kt-kunci">🔒 Buka di ${REP[rep].nama}</span>`;
+    return `<button class="btn primary kt-beli" data-key="${key}" data-harga="${harga}" ${S.uang < harga ? 'disabled' : ''}>${label} ${rupiah(harga)}</button>`;
+  };
+  const isiUpg = () => Object.entries(UPG).map(([id, u]) => {
+    const now = lv(id), cur = u.lv[now], nx = u.lv[now + 1];
+    const bintang = u.lv.slice(1).map((_, i) => (i < now ? '●' : '○')).join('');
+    return `<div class="kt-row ${!nx ? 'punya' : ''}"><img src="assets/items/${(nx || cur).img}.webp" alt=""><div><b>${u.nama} <span class="kt-lv">${bintang}</span></b>
+      <small>${now ? 'Sekarang: ' + cur.nama + '. ' : ''}${nx ? `Berikutnya: <b>${nx.nama}</b>${nx.info ? ' · ' + nx.info : ''}` : 'Level maksimal ✓'}</small>
+      ${nx ? tombol('u:' + id, nx.harga, nx.rep, now ? 'Naikkan' : 'Beli') : '<span class="kt-ok">✓ Level maksimal</span>'}</div></div>`;
+  }).join('');
+  const isiDekor = () => Object.entries(DEKOR).map(([id, d]) => `<div class="kt-row ${punya(id) ? 'punya' : ''}"><img src="assets/items/${d.img}.webp" alt=""><div><b>${d.nama}</b><small>${d.desc} Reputasi +${d.bonus}/malam.</small>
+      ${punya(id) ? '<span class="kt-ok">✓ Terpasang</span>' : tombol('d:' + id, d.harga, d.rep, 'Pasang')}</div></div>`).join('');
+  const gambar = () => {
+    bukaModal(`<h3>🧰 Katalog Pakde</h3>
+      <p class="set-note">Upgrade bikin kerja lebih mudah & untung lebih besar. Uang laci: <b>${rupiah(S.uang)}</b></p>
+      ${barRep()}<div class="set-sec">Upgrade Alat</div><div class="kt-list">${isiUpg()}</div>
+      <div class="set-sec">Dekorasi</div><div class="kt-list">${isiDekor()}</div>
+      <button class="btn" id="kt-tutup" style="width:100%;margin-top:3cqw">Kembali ke Belanja</button>`);
+    document.querySelectorAll('.kt-beli').forEach((b) => (b.onclick = () => {
+      const harga = +b.dataset.harga, [jenis, id] = b.dataset.key.split(':');
+      if (S.uang < harga) return;
+      if (b.dataset.yakin !== '1') { b.dataset.yakin = '1'; b.textContent = `Yakin? ${rupiah(harga)}`; return; }
+      S.uang -= harga; S.malamLog.alat = (S.malamLog.alat || 0) + harga;
+      let nama;
+      if (jenis === 'u') { S.lv[id] = lv(id) + 1; nama = UPG[id].lv[S.lv[id]].nama; }
+      else { S.alat = S.alat || {}; S.alat[id] = true; nama = DEKOR[id].nama; }
+      renderHud(); simpan(); hiasWarkop(); audio.sfx.koin(); getar([20, 30, 20]);
+      if (!REPLAY) online.track('beli_alat', S.malam, { alat: id, lv: jenis === 'u' ? S.lv[id] : 1 });
+      toast(`${nama} terpasang!`); gambar();
+    }));
+    $('kt-tutup').onclick = () => { audio.sfx.tap(); show('modal', false); };
+  };
+  gambar();
+  const obs = new MutationObserver(() => { if ($('modal').hidden) { obs.disconnect(); if (selesai) selesai(); } });
+  obs.observe($('modal'), { attributes: true, attributeFilter: ['hidden'] });
+}
+
+// ---------- GORENGAN (tambahan pesanan) ----------
+function gorengan(st) {
+  return new Promise(async (resolve) => {
+    if (!punya('rak_gorengan')) { await runSteps(st.tanpaRak || [{ t: 'say', who: 'narasi', text: 'Warkopmu belum punya rak gorengan. Pakde menjualnya di Katalog.' }]); return resolve(); }
+    const pakaiStok = !REPLAY;
+    const stok = () => (pakaiStok ? (S.stok.gorengan || 0) : 99);
+    if (stok() <= 0) { await runSteps(st.habis || [{ t: 'say', who: 'narasi', text: 'Rak gorengan kosong. Besok sore beli stok gorengan, ya.' }]); return resolve(); }
+    hideDialog();
+    const minta = st.minta || null; // contoh {"pisang_goreng":1,"bakwan":1}; kosong = bebas
+    const n = st.n || (minta ? Object.values(minta).reduce((a, c) => a + c, 0) : 1);
+    const ambil = [];
+    $('gr-teks').innerHTML = `Ambil <b>${n} gorengan</b>${minta ? ': ' + Object.entries(minta).map(([k, v]) => `${v} ${GORENGAN.find((g) => g.id === k).label}`).join(', ') : ' (bebas)'}`;
+    const av = $('gr-avatar'); if (curChar) { av.src = charSrc(curChar, 'netral'); av.hidden = false; } else av.hidden = true;
+    const piring = $('gr-piring');
+    const render = () => {
+      piring.innerHTML = ambil.map((g) => `<img src="assets/items/${g}.webp" alt="">`).join('') || '<span>Tap gorengan di rak</span>';
+      $('gr-sisa').textContent = `Stok: ${stok() - ambil.length}`;
+      $('gr-sajikan').disabled = ambil.length === 0;
+    };
+    const rak = $('gr-pilih'); rak.innerHTML = '';
+    GORENGAN.filter((g) => g.lv <= lv('gorengan')).forEach((g) => {
+      const b = document.createElement('button'); b.innerHTML = `<img src="assets/items/${g.id}.webp" alt="">${g.label}`;
+      b.onclick = () => {
+        if (ambil.length >= n) { toast(`Cukup ${n} saja.`, 1500); audio.sfx.tap(); return; }
+        if (ambil.length >= stok()) { toast('Stok gorengan habis.', 1500); return; }
+        ambil.push(g.id); audio.sfx.tap(); getar(8); render();
+      };
+      rak.appendChild(b);
+    });
+    $('gr-ulang').onclick = () => { ambil.length = 0; audio.sfx.tap(); render(); };
+    $('gr-sajikan').onclick = async () => {
+      show('gorengan', false);
+      if (pakaiStok) S.stok.gorengan = Math.max(0, stok() - ambil.length);
+      const cocok = !minta || Object.entries(minta).every(([k, v]) => ambil.filter((x) => x === k).length === v);
+      visitCtx.gorengan = ambil.length; if (!REPLAY) { S.stat = S.stat || {}; S.stat.gorengan = (S.stat.gorengan || 0) + ambil.length; }
+      const d3 = $$('dish3'); d3.src = `assets/items/${ambil[0]}.webp`; d3.classList.add('on');
+      audio.sfx.clink();
+      if (cocok && ambil.length === n) tambahRep(1); else visitCtx.gorenganMeleset = true;
+      simpan();
+      await runSteps(ambil.length < n ? (st.kurang || st.pas) : cocok ? st.pas : (st.salah || st.pas));
+      resolve();
+    };
+    render(); show('gorengan');
+  });
+}
+
+// ---------- RACIK ----------
+// Gambar keadaan wadah (assets/racik): g_* = gelas berisi bahan kering, f_* = minuman jadi,
+// m_* = mi mentah di mangkuk, mk_* = mi matang. Saat air dituang, gambar "jadi" terbuka dari bawah.
+function kunciGelasKering(b, gula) {
+  if (b.has('sevel')) return 'g_sevel';
+  if (b.has('jeruk')) return racikSrc('g_jeruk');
+  if (b.has('kopi') && b.has('susu')) return 'g_kopi_susu';
+  if (b.has('kopi')) return 'g_kopi';
+  if (b.has('teh') && b.has('es')) return 'g_teh_es';
+  if (b.has('teh')) return 'g_teh';
+  if (b.has('jahe')) return 'g_jahe';
+  if (b.has('es')) return 'g_es';
+  if (b.has('susu')) return 'g_susu';
+  if (gula > 0) return 'g_gula';
+  return 'g_kosong';
+}
+function kunciGelasJadi(rc) {
+  if (rc.tumpah) return 'f_tumpah';
+  const d = deteksi(rc);
+  if (d === 'kering') return null;
+  if (d === 'aneh') return rc.bahan.size ? 'f_aneh' : 'f_air';
+  if (d === 'teh_manis' && rc.bahan.has('susu')) return 'f_teh_susu';
+  return BELUM_ADA.has('f_' + d) ? racikSrc('f_' + d) : 'f_' + d;
+}
+function akhiranMi(b) { const s = ['telur', 'sawi', 'cabai'].filter((x) => b.has(x)).map((x) => x[0]).join(''); return s ? '_' + s : ''; }
+function gambarRacik() {
+  const k = ['g_kosong', 'g_kopi', 'g_kopi_susu', 'g_teh', 'g_teh_es', 'g_jahe', 'g_es', 'g_susu', 'g_gula',
+    'g_sevel', 'f_sevel', 'f_sevel_es', 'f_kopi_hitam_es', 'f_kopi_susu_es', 'f_es_jeruk', 'f_teh_tarik',
+    'f_kopi_hitam', 'f_kopi_susu', 'f_teh_manis', 'f_es_teh', 'f_wedang_jahe', 'f_air', 'f_tumpah', 'f_aneh', 'f_teh_susu'];
+  ['', '_t', '_s', '_c', '_ts', '_tc', '_sc', '_tsc'].forEach((x) => k.push('m' + x, 'mk' + x));
+  return k.map((n) => `assets/racik/${n}.webp`);
+}
+
+// ---------- KESABARAN & PESANAN LANGGANAN ----------
+function jelaskanSabar(t) {
+  bukaModal(`<h3>⌛ Pelanggan mulai nggak sabaran</h3>
+    <p>Warkopmu makin ramai. Mulai malam ini, setiap pelanggan punya <b>bar kesabaran</b> di kartu pesanan.</p>
+    <div class="sabar-contoh"><i></i></div>
+    <ul class="jelas">
+      <li><b>Hijau → kuning → merah</b>: makin lama menunggu, makin manyun wajahnya.</li>
+      <li>Kalau bar <b>habis</b>, pelanggan <b>pergi</b>: tidak bayar, reputasi turun, dan dapat ulasan ★1 di PetaKita.</li>
+      <li>Sajikan cepat (bar masih di atas 60%) dan rasanya pas: dapat <b>tip cepat +Rp1.000</b>.</li>
+      <li>Pesanan kombo dapat waktu lebih. Kursi, TV, dan radio bikin pelanggan lebih betah menunggu.</li>
+      <li>Timer <b>berhenti</b> saat kamu membuka Buku Catatan atau keluar dari aplikasi.</li>
+    </ul>
+    <p class="set-note">Pesanan ini: sekitar ${t} detik. Mau main tanpa buru-buru? Nyalakan <b>Mode Santai</b> di ⚙ Pengaturan (tanpa timer, tanpa tip cepat).</p>
+    <button class="btn" onclick="document.getElementById('modal').hidden=true">Siap, saya ngebut!</button>`);
+}
+function jelaskanBiasa() {
+  bukaModal(`<h3>📖 "Yang biasa ya, Mas."</h3>
+    <p>Pelanggan langganan kadang tidak menyebut pesanannya. Mereka anggap kamu sudah hafal.</p>
+    <ul class="jelas">
+      <li>Setiap kali kamu menyajikan pesanan yang pas, <b>Buku Catatan</b> otomatis mencatat pesanan favorit pelanggan itu.</li>
+      <li>Lupa? Ketuk tombol <b>📖 Catatan</b> di kartu pesanan, buka halaman <b>Pesanan Langganan</b>.</li>
+      <li>Timer berhenti selama Buku Catatan terbuka. Santai saja bacanya.</li>
+      <li>Kalau tepat: <b>tip langganan</b> dan pelanggan makin akrab. Kalau salah: dia kecewa.</li>
+    </ul>
+    <p class="set-note">Tanda titik merah di tombol 📖 berarti ada catatan baru.</p>
+    <button class="btn" onclick="document.getElementById('modal').hidden=true">Oke, paham</button>`);
+}
+const REGULER = ['jali', 'rina', 'dodi', 'sari', 'darto', 'yoga', 'fikri', 'slamet', 'bimo'];
+function catatFavorit(who, it) {
+  if (REPLAY || !who || !REGULER.includes(who) || S.malam <= BABAK1 || !it || !it.ideal) return;
+  S.biasa = S.biasa || {};
+  const b = (S.biasa[who] = S.biasa[who] || { c: {}, spec: {} });
+  const kunci = it.ideal + ':' + ((it.gula || [0])[0]);
+  b.c[kunci] = (b.c[kunci] || 0) + 1;
+  b.spec[kunci] = { ideal: it.ideal, gula: it.gula, label: it.label, hint: it.hint, wajib: it.wajib, alt: it.alt, bonus: it.bonus };
+  const fav = Object.entries(b.c).sort((x, y) => y[1] - x[1])[0];
+  if (fav[1] < 2 || b.fav === fav[0]) return;
+  b.fav = fav[0];
+  const baris = REGULER.filter((k) => S.biasa[k] && S.biasa[k].fav).map((k) => { const sp = S.biasa[k].spec[S.biasa[k].fav]; return `• ${NAMA[k]}: ${sp.hint || sp.label}`; });
+  const baru = !S.notes.langganan;
+  S.notes.langganan = { title: 'Pesanan Langganan', text: 'Kalau mereka bilang "yang biasa", ini jawabannya:\n' + baris.join('\n') };
+  S.malamLog.catatanBaru = (S.malamLog.catatanBaru || 0) + 1;
+  $('btn-buku').classList.add('baru');
+  setTimeout(() => toast(`📖 Buku Catatan: pesanan favorit ${NAMA[who]} dicatat${baru ? '. Cek halaman "Pesanan Langganan"' : ''}.`, 3500), 2600);
+}
+// Pakde mengajari mekanik baru saat pertama kali muncul di pesanan
+const AJAR = {
+  tarik: ['🫗 Teh Tarik', ['Pilih <b>GELAS</b>, masukkan <b>TEH</b> dan <b>SUSU</b>, tambah gula sesuai pesanan.', '<b>TAHAN Tuang Air</b> sampai area hijau.', 'Tombol <b>🫗 Tarik!</b> muncul. Tap <b>3 kali</b> sampai busanya tebal.', 'Baru <b>SAJIKAN</b>. Kurang tarikan, bintangnya berkurang.']],
+  roti: ['🍞 Roti Bakar', ['Pilih wadah <b>PIRING</b>, lalu taruh <b>ROTI</b> di panggangan.', '<b>TAHAN Panggang</b> sampai area hijau, lalu tekan <b>🔄 Balik</b>.', 'Panggang sisi kedua, lalu tekan <b>✅ Angkat</b>.', 'Pilih isinya: <b>Cokelat, Keju, atau Srikaya</b>, lalu <b>SAJIKAN</b>. Roti yang belum diangkat tidak bisa disajikan.']],
+  bubur: ['🥣 Bubur', ['Pilih <b>MANGKUK</b>, lalu tombol <b>🥣 Bubur</b>.', 'Masukkan <b>KACANG IJO</b>, <b>KETAN</b>, atau keduanya sesuai pesanan. Ada yang minta satu saja, jangan dicampur!', 'Tambah gula, lalu <b>TAHAN Tuang Santan</b> sampai area hijau.', '<b>SAJIKAN</b>.']],
+  sevel: ['☕ Sevel Stamina', ['Kopi herbal andalan warkop. KopiKita tidak punya!', 'Pilih <b>GELAS</b> → <b>SEVEL</b> → gula sesuai pesanan.', 'Mau yang <b>es</b>? Tambah <b>ES</b>. Lalu tuang air sampai area hijau dan sajikan.']],
+  jeruk: ['🍊 Es Jeruk Seger', ['Pilih <b>GELAS</b> → <b>JERUK</b> → <b>ES</b> → gula.', 'Tuang air sampai area hijau, lalu sajikan.']],
+  eskopi: ['🧊 Es Kopi', ['Sama seperti kopi biasa, tapi tambah <b>ES</b>.', 'Es kopi susu: <b>KOPI + SUSU + ES</b>. Es kopi hitam: <b>KOPI + ES</b>.']],
+  sibuk: ['⏱️ Jam Sibuk', ['Rombongan memesan <b>3 minuman sekaligus</b>. Daftarnya ada di kartu pesanan (☐ ☐ ☐).', 'Racik <b>satu minuman</b>, lalu <b>SAJIKAN</b>. Minuman itu dicentang ✓ dan gelas kosong baru muncul otomatis.', 'Ulangi sampai ketiganya tercentang. Urutannya bebas, game otomatis mencocokkan dengan pesanan yang paling pas.']],
+};
+function jenisAjar(st, items) {
+  const k = [];
+  if (st.sibuk) k.push('sibuk');
+  items.forEach((it) => {
+    const d = it.ideal || '';
+    if (d === 'teh_tarik') k.push('tarik'); else if (d.startsWith('roti_')) k.push('roti'); else if (d.startsWith('bubur')) k.push('bubur');
+    else if (d.startsWith('sevel')) k.push('sevel'); else if (d === 'es_jeruk') k.push('jeruk'); else if (d === 'kopi_hitam_es' || d === 'kopi_susu_es') k.push('eskopi');
+  });
+  return [...new Set(k)].filter((x) => !S.flags['ajar_' + x]);
+}
+function ajarPakde(kinds) {
+  if (!kinds.length || REPLAY) return;
+  kinds.forEach((x) => (S.flags['ajar_' + x] = true)); simpan();
+  const isi = kinds.map((x) => `<h4>${AJAR[x][0]}</h4><ol class="jelas">${AJAR[x][1].map((t) => `<li>${t}</li>`).join('')}</ol>`).join('');
+  bukaModal(`<div class="ajar-kepala"><img src="${charSrc('pakde', 'senang')}" alt=""><div><h3>Pakde ngajarin dulu</h3><p>"Ini menu baru. Sini Pakde tunjukkan caranya."</p></div></div>${isi}
+    <p class="set-note">Lupa? Petunjuk ini juga muncul di 📖 Buku Catatan → Resep.</p>
+    <button class="btn primary" onclick="document.getElementById('modal').hidden=true">Paham, Pakde!</button>`);
+  S.notes.resep_baru = { title: 'Resep Menu Baru', text: Object.entries(AJAR).filter(([x]) => S.flags['ajar_' + x]).map(([, [j, l]]) => j + ':\n' + l.map((t, i) => `${i + 1}. ${t.replace(/<[^>]+>/g, '')}`).join('\n')).join('\n\n') };
+}
+function order(st) {
+  return new Promise((resolve) => {
+    hideDialog();
+    const rc = { wadah: null, bahan: new Set(), gula: 0, air: 0, tumpah: false, goreng: false, matang: 0, masak: null, panggang: false, sisi: [], tarik: 0 };
+    let pouring = false;
+    const tutorial = st.tutorial && !S.flags.tutorial_done;
+    zonaAir();
+    window.__order = st;
+    $('rc-sendok').classList.remove('tabur', 'aduk');
+    const panel = $('racik');
+    panel.classList.toggle('tutorial', !!tutorial);
+    show('racik');
+    $('rc-ulang').hidden = !!tutorial;
+    // pesanan kombo: beberapa item diracik bergantian
+    const items = st.items || [st];
+    const selesaiItem = items.map(() => null);
+    const tulisPesanan = () => {
+      let h = `Pesanan: <b>${esc(st.hint)}</b>`;
+      if (items.length > 1) h += '<span class="rc-list">' + items.map((it, i) => `<i class="${selesaiItem[i] ? 'ok' : ''}">${selesaiItem[i] ? '✓' : '☐'} ${esc(it.label)}</i>`).join('') + '</span>';
+      $('rc-order-teks').innerHTML = h;
+    };
+    tulisPesanan();
+    { const kinds = jenisAjar(st, items); const tunggu = () => { if (!$('racik').hidden && !$('modal').hidden) return setTimeout(tunggu, 300); if (!$('racik').hidden) ajarPakde(kinds); }; if (kinds.length) setTimeout(tunggu, 80); }
+    const bisik = $('rc-bisik');
+    bisik.hidden = !st.bisik;
+    bisik.onclick = () => { audio.sfx.halaman(); toast('💡 Pakde: ' + st.bisik, 5000); };
+    const av = $('rc-avatar');
+    if (curChar) { av.src = charSrc(curChar, 'netral'); av.hidden = false; } else av.hidden = true;
+    // --- kesabaran pelanggan (mulai Malam 8; mati di Mode Santai) ---
+    const barS = $$('rc-sabar');
+    const sabar = !REPLAY && !tutorial && S.malam > BABAK1 && !SET.santai && !!curChar && !['sosok', 'pakde', 'kus', 'harjo'].includes(curChar) && st.sabar !== false;
+    let totalT = 0, sisaT = 0, tSabar = null, sedihSet = false;
+    barS.hidden = !sabar;
+    const habisSabar = async () => {
+      clearInterval(tSabar); tSabar = null; stop(); show('racik', false); show('modal', false);
+      visitCtx.pergi = true; visitCtx.stars = 0; visitCtx.items = null;
+      S.malamLog.kabur = (S.malamLog.kabur || 0) + 1; S.malamLog.bintang.push(0); tambahRep(-2);
+      S.malamLog.pelanggan += 1;
+      S.ulasan = (S.ulasan || []).concat({ b: 1, t: 'Nunggu kelamaan. Akhirnya pergi sebelum pesanan jadi.', n: NAMA[curChar] || 'Pelanggan', m: S.malam }).slice(-50);
+      renderHud(); audio.sfx.gagal(); getar(120);
+      setEx('sedih'); av.src = charSrc(curChar, 'sedih');
+      await runStep({ t: 'say', who: curChar, text: 'Lama amat, Mas… saya cari tempat lain aja deh.', ex: 'sedih' });
+      toast('⌛ Pelanggan pergi karena menunggu terlalu lama. Tidak bayar, dapat ulasan ★1.', 3500);
+      simpan(); resolve();
+    };
+    if (sabar) {
+      const f = Math.max(0.6, 1 - (S.malam - 8) * 0.01);
+      totalT = Math.round((40 + 20 * (items.length - 1)) * f + lv('kursi') * 2 + (punya('tv') ? 3 : 0) + (punya('radio') ? 2 : 0) + (st.biasa ? 8 : 0));
+      sisaT = totalT;
+      barS.className = ''; barS.firstElementChild.style.width = '100%';
+      tSabar = setInterval(() => {
+        if (document.hidden || !$('modal').hidden) return;
+        sisaT -= 0.25;
+        const p = Math.max(0, sisaT / totalT);
+        barS.firstElementChild.style.width = (p * 100) + '%';
+        barS.className = p < 0.25 ? 'kritis' : p < 0.5 ? 'kuning' : '';
+        if (p < 0.4 && !sedihSet) { sedihSet = true; av.src = charSrc(curChar, 'sedih'); setEx('sedih'); }
+        if (sisaT <= 0) habisSabar();
+      }, 250);
+      if (!S.flags.tut_sabar) { S.flags.tut_sabar = true; simpan(); jelaskanSabar(totalT); }
+    }
+    window.__sabar = () => ({ aktif: !!tSabar, sisa: sisaT, total: totalT });
+    // --- "yang biasa": pesanan langganan, jawabannya ada di Buku Catatan ---
+    const rcBuku = $$('rc-buku');
+    rcBuku.hidden = !st.biasa;
+    rcBuku.onclick = () => { $('btn-buku').onclick(); const h = [...document.querySelectorAll('.buku-page h4')].find((x) => x.textContent === 'Pesanan Langganan'); if (h) h.scrollIntoView({ block: 'start' }); };
+    if (st.biasa) {
+      if (!S.flags.tut_biasa) { S.flags.tut_biasa = true; simpan(); jelaskanBiasa(); }
+      else toast('📖 "Yang biasa" = pesanan favoritnya. Lupa? Ketuk tombol 📖 Catatan di atas.', 3500);
+    }
+    const grid = $('rc-bahan'); grid.innerHTML = '';
+    const btnFor = (id) => grid.querySelector(`[data-id="${id}"]`);
+    const pakaiStok = !!(DATA && DATA.belanja) && !REPLAY;
+    const sisa = (id) => (S.stok && S.stok[id]) || 0;
+    BAHAN.forEach((b) => {
+      const btn = document.createElement('button'); btn.dataset.id = b.id; btn.dataset.w = b.w;
+      if (b.buka && !b.buka()) btn.dataset.kunci = '1';
+      btn.innerHTML = `<img src="assets/items/${b.img}.webp" alt="">${b.label}` + (pakaiStok ? `<em class="sisa">${sisa(b.id)}</em>` : '');
+      if (pakaiStok && sisa(b.id) <= 0) btn.classList.add('habis');
+      btn.onclick = () => {
+        getar(10);
+        if (pakaiStok && !rc.bahan.has(b.id) && (b.id === 'gula' ? rc.gula >= sisa('gula') : sisa(b.id) <= 0)) {
+          // stok habis: tap sekali lagi untuk beli darurat ke warung sebelah (2× harga)
+          const nm = b.label.replace(' +1', ''), hd = hargaBeli(b.id) * 2;
+          if (btn.dataset.darurat !== '1') {
+            btn.dataset.darurat = '1'; setTimeout(() => delete btn.dataset.darurat, 3500);
+            geleng(null); toast(`Stok ${nm} habis! Tap ${nm} sekali lagi untuk lari beli ke warung sebelah (${rupiah(hd)}, 2× harga).`, 3500); return;
+          }
+          if (S.uang < hd) { geleng(btn, 'Uang laci tidak cukup untuk beli darurat.'); return; }
+          delete btn.dataset.darurat;
+          S.uang -= hd; S.malamLog.modal = (S.malamLog.modal || 0) + hd; S.stok[b.id] = (S.stok[b.id] || 0) + (BELI[b.id].isi || 1); renderHud();
+          audio.sfx.koin(); toast(`🏃 Beli darurat ${nm} (${rupiah(hd)}). Lain kali belanja lebih banyak ya!`, 2500); render();
+        }
+        if (b.id === 'gula') {
+          if ((tutorial && rc.gula >= 1) || rc.gula >= 5) { geleng(btn, rc.gula >= 5 ? 'Gulanya sudah 5 sendok, kebanyakan!' : null); return; }
+          rc.gula += 1; audio.sfx.sendok(); taburGula();
+          btn.classList.add('on'); btn.dataset.badge = '×' + rc.gula;
+          render();
+        } else if (rc.bahan.has(b.id)) {
+          // pengaman: bahan yang sama tidak bisa masuk dua kali
+          geleng(btn, `${b.label} sudah dimasukkan. Tap Ulang kalau mau mengulang.`);
+        } else {
+          rc.bahan.add(b.id); btn.classList.add('on'); btn.dataset.badge = '✓'; audio.sfx.tap();
+          terbang(btn.querySelector('img'), () => { render(); popWadah(); });
+        }
+        coachUpdate();
+      };
+      grid.appendChild(btn);
+    });
+    function geleng(btn, pesan) {
+      if (!btn) return;
+      btn.classList.remove('geleng'); void btn.offsetWidth; btn.classList.add('geleng'); audio.sfx.tap();
+      if (pesan && !tutorial) toast(pesan, 2000);
+    }
+
+    const W = $('rc-wadah'), dasar = $('rc-dasar'), penuh = $('rc-penuh');
+    const setSrc = (el, nama) => { const src = nama ? (nama.includes('/') ? nama : `assets/racik/${nama}.webp`) : ''; if ((el.getAttribute('src') || '') !== src) { if (src) el.src = src; else el.removeAttribute('src'); } };
+    let clipNow = 100;
+    const render = () => {
+      const isi = $('rc-isi'); isi.innerHTML = '';
+      rc.bahan.forEach((id) => { const sp = document.createElement('span'); sp.textContent = BAHAN.find((x) => x.id === id).label; isi.appendChild(sp); });
+      if (rc.gula) { const g = document.createElement('span'); g.textContent = `Gula ${rc.gula} sdk`; isi.appendChild(g); }
+      if (rc.air) { const g = document.createElement('span'); g.textContent = `Air ${Math.round(rc.air)}%`; isi.appendChild(g); }
+      if (rc.goreng) { const g = document.createElement('span'); g.textContent = `Matang ${Math.round(rc.matang)}%`; isi.appendChild(g); }
+      if (pakaiStok) grid.querySelectorAll('button').forEach((bt) => {
+        const id = bt.dataset.id, n = sisa(id);
+        bt.querySelector('.sisa').textContent = n; bt.classList.toggle('habis', n <= 0 && !rc.bahan.has(id));
+      });
+      panel.classList.toggle('tanpa-wadah', !rc.wadah);
+      $$('rc-w-piring').hidden = lv('panggangan') < 1;
+      // hanya bahan yang cocok untuk wadah terpilih (gelas / mangkuk / piring)
+      const BUBUR_B = ['kacang', 'ketan', 'gula'];
+      grid.querySelectorAll('button').forEach((bt) => {
+        let h = !!bt.dataset.kunci || !bt.dataset.w.split(' ').includes(rc.wadah || 'gelas');
+        if (!h && rc.wadah === 'mangkuk' && rc.masak) h = (rc.masak === 'bubur') !== BUBUR_B.includes(bt.dataset.id) && bt.dataset.id !== 'gula';
+        bt.hidden = h;
+      });
+      const bubur = rc.masak === 'bubur', roti = rc.wadah === 'piring';
+      panel.classList.toggle('mode-bubur', bubur);
+      panel.classList.toggle('mode-roti', roti && !(rc.sisi.length >= 2 && deteksi(rc).startsWith('roti_')));
+      setSrc($('rc-termos'), 'assets/items/' + (bubur ? 'santan' : (UPG.termos.lv[lv('termos')] || UPG.termos.lv[0]).img) + '.webp');
+      const bisaTarik = rc.wadah === 'gelas' && rc.bahan.has('teh') && rc.bahan.has('susu') && !rc.bahan.has('es') && rc.air >= AIR_MIN && !rc.tumpah && !pouring;
+      $$('rc-tarik').hidden = !bisaTarik || rc.tarik >= 3;
+      $$('rc-balik').hidden = !(roti && rc.bahan.has('roti') && rc.sisi.length < 2 && rc.matang > 0 && !pouring);
+      $$('rc-balik').textContent = rc.sisi.length === 1 ? '✅ Angkat' : '🔄 Balik';
+      // mangkuk dipilih → langsung tanya: direbus (termos) atau digoreng (kompor)
+      const pilihMasak = rc.wadah === 'mangkuk' && !rc.masak;
+      $$('rc-masak').hidden = !pilihMasak;
+      panel.classList.toggle('pilih-masak', pilihMasak);
+      $('rc-masak-goreng').classList.toggle('kunci', !punya('kompor2'));
+      $$('rc-masak-bubur').hidden = lv('panci') < 1;
+      tuang.disabled = (rc.wadah === 'mangkuk' && !rc.masak) || (roti && (!rc.bahan.has('roti') || rc.sisi.length >= 2));
+      panel.classList.toggle('mode-goreng', !!rc.goreng);
+      tuang.textContent = rc.goreng ? 'Tahan: Goreng 🔥' : roti ? (rc.sisi.length >= 2 ? 'Roti matang ✓' : `Tahan: Panggang sisi ${rc.sisi.length + 1} 🔥`) : bubur ? 'Tahan: Tuang Santan' : 'Tahan: Tuang Air';
+      if (roti) {
+        // roti bakar: panggang sisi 1, balik, panggang sisi 2, lalu pilih isi
+        const [pmin, pmax] = ZONA_PANGGANG;
+        const f = !rc.bahan.has('roti') ? 1 : rc.sisi.length >= 2 ? 4 : rc.matang === 0 ? (rc.sisi.length ? 6 : 2) : rc.matang > pmax + 8 ? 5 : rc.matang >= pmin ? 4 : 3;
+        setSrc($$('rc-kompor'), racikSrc('panggang_' + f));
+        $$('rc-kompor').classList.toggle('gosong', rc.matang > pmax + 8);
+        const z = document.querySelector('#rc-gauge .zone'); z.style.bottom = pmin + '%'; z.style.height = (pmax - pmin) + '%';
+        $('rc-gauge').classList.add('matang');
+      } else if (rc.goreng) {
+        const [gmin, gmax] = ZONA_GORENG[lv('kompor')] || ZONA_GORENG[1];
+        const gosong = rc.matang > gmax + 6, jadi = !pouring && rc.matang >= gmin;
+        const f = !rc.bahan.has('mi') ? (rc.matang === 0 ? 1 : 2) : rc.matang === 0 ? 3 : pouring ? (rc.matang < 35 ? 3 : rc.matang < 62 ? 4 : 5) : jadi ? (rc.bahan.has('telur') ? 6 : 5) : 4;
+        setSrc($$('rc-kompor'), `assets/racik/wajan_${f}.webp`);
+        $$('rc-kompor').classList.toggle('gosong', gosong);
+        const z = document.querySelector('#rc-gauge .zone'); z.style.bottom = gmin + '%'; z.style.height = (gmax - gmin) + '%';
+        $('rc-gauge').classList.add('matang');
+      } else { $('rc-gauge').classList.remove('matang'); const z = document.querySelector('#rc-gauge .zone'); z.style.bottom = AIR_MIN + '%'; z.style.height = (AIR_MAX - AIR_MIN) + '%'; }
+      $('rc-pilih').hidden = !!rc.wadah;
+      const mangkuk = rc.wadah === 'mangkuk';
+      W.className = mangkuk ? 'mangkuk' : roti ? 'piring' : 'gelas';
+      if (roti) {
+        const d = deteksi(rc);
+        setSrc(dasar, rc.sisi.length >= 2 ? racikSrc(d.startsWith('roti_') ? d : 'roti_polos') : 'assets/items/piring.webp'); setSrc(penuh, null);
+        W.style.setProperty('--op', '0'); clipNow = 30;
+      } else if (bubur) {
+        const d = deteksi(rc);
+        setSrc(dasar, RESEP[d] && RESEP[d].bubur ? racikSrc(d) : racikSrc('mangkuk_bubur')); setSrc(penuh, null);
+        W.style.setProperty('--op', '0'); clipNow = 30;
+      } else if (mangkuk && !rc.bahan.has('mi')) {
+        setSrc(dasar, 'assets/items/mangkuk.webp'); setSrc(penuh, null);
+        W.style.setProperty('--op', '0'); clipNow = 30;
+      } else if (mangkuk && rc.goreng) {
+        setSrc(dasar, 'assets/items/mi_goreng.webp'); setSrc(penuh, null); W.style.setProperty('--op', '0'); clipNow = 30;
+      } else if (mangkuk) {
+        const x = akhiranMi(rc.bahan);
+        setSrc(dasar, 'm' + x); setSrc(penuh, 'mk' + x);
+        W.style.setProperty('--clip', '0%');
+        W.style.setProperty('--op', Math.max(0, Math.min(1, (rc.air - 10) / 35)).toFixed(2));
+        clipNow = 30;
+      } else {
+        setSrc(dasar, kunciGelasKering(rc.bahan, rc.gula));
+        const jadi = rc.air > 0 ? kunciGelasJadi(rc) : null;
+        setSrc(penuh, jadi);
+        W.style.setProperty('--op', jadi ? '1' : '0');
+        clipNow = rc.tumpah ? 0 : Math.max(10, 94 - rc.air * 0.82);
+        W.style.setProperty('--clip', clipNow + '%');
+      }
+      $('rc-uap').classList.toggle('on', rc.air > 25 && !rc.bahan.has('es') && !rc.tumpah);
+      if (pouring) $('rc-stream').style.height = `calc(${1 + clipNow * 0.36}cqw)`;
+      $('rc-gauge-fill').style.height = (rc.goreng || roti ? rc.matang : rc.air) + '%';
+      $$('rc-kilat').hidden = !kilatBisa();
+      $('rc-sajikan').disabled = !rc.wadah || (rc.bahan.size === 0 && rc.air === 0);
+    };
+    function popWadah() { W.classList.remove('pop'); void W.offsetWidth; W.classList.add('pop'); }
+
+    function terbang(fromImg, done) {
+      const stage = $('stage').getBoundingClientRect(), a = fromImg.getBoundingClientRect(), t = W.getBoundingClientRect();
+      const f = new Image(); f.src = fromImg.src; f.className = 'terbang';
+      f.style.left = (a.left - stage.left) + 'px'; f.style.top = (a.top - stage.top) + 'px'; f.style.width = a.width + 'px';
+      $('stage').appendChild(f);
+      const dx = t.left + t.width / 2 - (a.left + a.width / 2), dy = t.top + t.height * 0.4 - (a.top + a.height / 2);
+      requestAnimationFrame(() => { f.style.transform = `translate(${dx}px,${dy}px) scale(.5) rotate(${(Math.random() * 40 - 20).toFixed(0)}deg)`; f.style.opacity = '.2'; });
+      setTimeout(() => { f.remove(); audio.sfx.clink(); done(); }, 420);
+    }
+    function taburGula() {
+      const sp = $('rc-sendok'); sp.classList.remove('tabur', 'aduk'); void sp.offsetWidth; sp.classList.add('tabur');
+      const st2 = $('rc-stage');
+      for (let i = 0; i < 7; i++) {
+        const d = document.createElement('div'); d.className = 'butir';
+        d.style.left = `calc(4% + ${15 + Math.random() * 5}cqw)`; d.style.top = `${4 + Math.random() * 3}cqw`; d.style.animationDelay = (0.15 + i * 0.03) + 's';
+        st2.appendChild(d); setTimeout(() => d.remove(), 900);
+      }
+      setTimeout(render, 350);
+    }
+
+    // tuang air: tahan tombol
+    const tuang = $('rc-tuang'); let raf = null, last = 0;
+    const loop = (t) => {
+      const dt = last ? (t - last) / 1000 : 0; last = t;
+      if (rc.panggang) {
+        rc.matang += dt * 48;
+        if (rc.matang >= 100) { rc.matang = 100; stop(); toast('Waduh, rotinya gosong!'); audio.sfx.gagal(); }
+        render(); if (raf) raf = requestAnimationFrame(loop); return;
+      }
+      if (rc.goreng) {
+        rc.matang += dt * 70;
+        if (rc.matang >= 100) { rc.matang = 100; stop(); toast('Waduh, gosong!'); audio.sfx.gagal(); }
+        render(); if (raf) raf = requestAnimationFrame(loop); return;
+      }
+      rc.air += dt * LAJU_AIR; audio.pourLevel(rc.air);
+      if (rc.air >= 100) { rc.air = 100; rc.tumpah = rc.wadah === 'gelas'; stop(); if (!tutorial) toast('Waduh, tumpah!'); audio.sfx.gagal(); }
+      render(); if (raf) raf = requestAnimationFrame(loop);
+    };
+    const start = (e) => {
+      e.preventDefault();
+      if (rc.wadah === 'piring') {
+        if (!rc.bahan.has('roti')) { toast('Taruh ROTI di panggangan dulu.', 1800); return; }
+        if (rc.sisi.length >= 2 || rc.matang >= 100) return;
+        rc.panggang = true; pouring = true; tuang.classList.add('hold'); $$('rc-kompor').classList.add('aduk'); audio.gorengStart(); last = 0; raf = requestAnimationFrame(loop); return;
+      }
+      if (rc.goreng) { if (rc.matang >= 100) return; pouring = true; tuang.classList.add('hold'); $$('rc-kompor').classList.add('aduk'); audio.gorengStart(); last = 0; raf = requestAnimationFrame(loop); return; }
+      if (rc.air >= 100) return;
+      pouring = true; tuang.classList.add('hold'); $('rc-termos').classList.add('tuang');
+      setTimeout(() => { if (pouring) $('rc-stream').classList.add('on'); }, 180);
+      last = 0; raf = requestAnimationFrame(loop); audio.pourStart();
+    };
+    function stop() {
+      rc.panggang = false;
+      if (!raf) return; cancelAnimationFrame(raf); raf = null; pouring = false;
+      tuang.classList.remove('hold'); $('rc-termos').classList.remove('tuang'); $('rc-stream').classList.remove('on'); $$('rc-kompor').classList.remove('aduk');
+      audio.pourStop(); audio.gorengStop(); getar(12); render(); coachUpdate(true);
+    }
+    tuang.onpointerdown = start; tuang.onpointerup = stop; tuang.onpointerleave = stop; tuang.onpointercancel = stop;
+    tuang.oncontextmenu = (e) => e.preventDefault();
+    $('rc-pilih').querySelectorAll('button').forEach((b) => {
+      b.onclick = () => { rc.wadah = b.dataset.w; audio.sfx.clink(); getar(10); render(); popWadah(); coachUpdate(); };
+    });
+    const reset = () => {
+      rc.wadah = null; rc.bahan.clear(); rc.gula = 0; rc.air = 0; rc.tumpah = false; rc.goreng = false; rc.matang = 0; rc.masak = null; rc.panggang = false; rc.sisi = []; rc.tarik = 0;
+      grid.querySelectorAll('button').forEach((b) => { b.classList.remove('on'); delete b.dataset.badge; }); render();
+    };
+    $('rc-ulang').onclick = () => { audio.sfx.tap(); reset(); };
+    $('rc-masak-rebus').onclick = () => { rc.masak = 'rebus'; audio.sfx.clink(); getar(10); render(); if (!S.flags.tut_rebus) { S.flags.tut_rebus = true; toast('💧 TAHAN Tuang Air, lepas di area hijau.', 2500); } };
+    $('rc-masak-goreng').onclick = () => {
+      if (!punya('kompor2')) { audio.sfx.gagal(); toast('🔒 Butuh Kompor 2 Tungku. Beli di Katalog Pakde saat Belanja Sore.', 3200); return; }
+      rc.masak = 'goreng'; rc.goreng = true; rc.matang = 0; audio.sfx.kompor(); getar([15, 30, 15]);
+      render(); toast('🔥 Mi masuk wajan. TAHAN tombol Goreng, lepas saat batang MATANG di area hijau.', 3500);
+    };
+    $$('rc-masak-bubur').onclick = () => {
+      rc.masak = 'bubur'; audio.sfx.clink(); getar(10); render();
+      if (!S.flags.tut_bubur) { S.flags.tut_bubur = true; toast('🥣 Masukkan KACANG IJO dan/atau KETAN, tambah gula kalau diminta, lalu TAHAN Tuang Santan sampai area hijau.', 6000); }
+    };
+    $$('rc-balik').onclick = () => {
+      if (pouring) return;
+      rc.sisi.push(rc.matang); rc.matang = 0; rc.panggang = false; audio.sfx.kompor(); getar([10, 30, 10]);
+      $$('rc-kompor').src = racikSrc('panggang_balik'); setTimeout(render, 450);
+      toast(rc.sisi.length >= 2 ? '🍞 Dua sisi matang. Sekarang pilih ISI: Cokelat, Keju, atau Srikaya.' : '🍞 Dibalik! Panggang sisi kedua.', 2600);
+    };
+    $$('rc-tarik').onclick = () => {
+      rc.tarik += 1; audio.sfx.tuang ? audio.sfx.tuang() : audio.sfx.clink(); getar(15);
+      W.classList.remove('tarik'); void W.offsetWidth; W.classList.add('tarik');
+      if (rc.tarik >= 3) toast('🫗 Busanya tebal. Teh tarik siap!', 2000); else toast(`Tarik lagi! (${rc.tarik}/3)`, 1000);
+      render();
+    };
+    // ⚡ Racik Kilat: menu yang sudah dikuasai bisa langsung jadi (terbatas per malam)
+    function kilatBisa() {
+      if (tutorial || REPLAY || S.malam <= BABAK1) return false;
+      const k = kilatSisa(); if (k <= 0 || rc.wadah) return false;
+      const sisaIt = items.filter((_, i) => !selesaiItem[i]);
+      return sisaIt.length > 0 && sisaIt.every((it) => (S.mahir && S.mahir[it.ideal] || 0) >= MAHIR && RESEP[it.ideal]);
+    }
+    $$('rc-kilat').onclick = async () => {
+      if (!kilatBisa()) return;
+      const sisaIt = items.filter((_, i) => !selesaiItem[i]);
+      // cek stok dulu
+      if (pakaiStok) {
+        const perlu = {}; sisaIt.forEach((it) => { [...RESEP[it.ideal].need, ...(it.wajib || [])].forEach((b) => (perlu[b] = (perlu[b] || 0) + 1)); perlu.gula = (perlu.gula || 0) + (it.gula || [0])[0]; });
+        const kurang = Object.entries(perlu).filter(([b, n]) => n > 0 && sisa(b) < n).map(([b]) => b);
+        if (kurang.length) { toast('Stok kurang untuk Racik Kilat: ' + kurang.join(', '), 3000); return; }
+      }
+      S.kilat.sisa -= 1; audio.sfx.bintang(2); getar([10, 20, 10]);
+      for (const it of sisaIt) {
+        const r = RESEP[it.ideal];
+        reset();
+        rc.wadah = r.wadah || 'gelas';
+        [...r.need, ...(it.wajib || [])].forEach((b) => rc.bahan.add(b));
+        rc.gula = (it.gula || [0, 0])[0]; rc.air = (AIR_MIN + AIR_MAX) / 2;
+        if (it.ideal === 'mi_goreng') { rc.masak = 'goreng'; rc.goreng = true; const [a, b] = ZONA_GORENG[lv('kompor')] || ZONA_GORENG[1]; rc.matang = (a + b) / 2; }
+        else if (it.ideal === 'mi_rebus') rc.masak = 'rebus';
+        else if (r.bubur) rc.masak = 'bubur';
+        else if (r.roti) { rc.sisi = [ (ZONA_PANGGANG[0] + ZONA_PANGGANG[1]) / 2, (ZONA_PANGGANG[0] + ZONA_PANGGANG[1]) / 2 ]; }
+        if (it.ideal === 'teh_tarik') rc.tarik = 3;
+        render();
+        await $('rc-sajikan').onclick();
+      }
+    };
+    if (items.some((it) => it.ideal === 'mi_goreng') && !S.flags.tut_goreng) {
+      S.flags.tut_goreng = true;
+      setTimeout(() => toast('🍳 Cara bikin MI GORENG: MANGKUK → MI (+topping) → pilih 🔥 GORENG → TAHAN tombol Goreng sampai area hijau → SAJIKAN.', 7000), 400);
+    }
+
+    // --- tutorial interaktif (hanya pesanan pertama) ---
+    const langkah = [
+      { target: () => $('rc-pilih').querySelector('[data-w=gelas]'), text: 'Pertama pilih wadahnya. Kopi itu minuman, jadi pakai GELAS.', done: () => rc.wadah === 'gelas' },
+      { target: () => btnFor('kopi'), text: 'Sekarang tap KOPI.', done: () => rc.bahan.has('kopi') },
+      { target: () => btnFor('gula'), text: 'Bang Jali minta gula SATU sendok. Tap GULA sekali.', done: () => rc.gula >= 1 },
+      { target: () => tuang, text: 'Sekarang TAHAN tombol Tuang Air. Lepas saat batang air masuk area hijau ◀.', done: () => !pouring && rc.air >= AIR_MIN && rc.air <= AIR_MAX },
+      { target: () => $('rc-sajikan'), text: 'Mantap! Tinggal tap SAJIKAN.', done: () => false },
+    ];
+    let li = 0;
+    function coachUpdate(afterPour) {
+      if (!tutorial) return;
+      if (afterPour && li === 3 && rc.air > AIR_MAX) {
+        rc.air = 0; rc.tumpah = false; render();
+        coachShow('Kebanyakan! Airnya Pakde buang. Coba lagi, lepas pas di area hijau.'); return;
+      }
+      if (afterPour && li === 3 && rc.air < AIR_MIN && rc.air > 0) { coachShow('Masih kurang. Tahan lagi sampai masuk area hijau.'); return; }
+      while (li < langkah.length - 1 && langkah[li].done()) li++;
+      coachShow(langkah[li].text);
+    }
+    function coachShow(text) {
+      grid.querySelectorAll('button').forEach((b) => b.classList.remove('fokus'));
+      tuang.classList.remove('fokus'); $('rc-sajikan').classList.remove('fokus');
+      $('rc-pilih').querySelectorAll('button').forEach((b) => b.classList.remove('fokus'));
+      const el = langkah[li].target(); el.classList.add('fokus');
+      $('coach-text').textContent = text; show('coach');
+      requestAnimationFrame(() => {
+        const stage = $('stage').getBoundingClientRect(), r = el.getBoundingClientRect();
+        const c = $('coach');
+        c.style.setProperty('--hx', ((r.left + r.width / 2 - stage.left) / stage.width * 100) + '%');
+        c.style.setProperty('--hy', ((r.top + r.height * 0.45 - stage.top) / stage.height * 100) + '%');
+        c.style.setProperty('--cy', '13%');
+      });
+    }
+
+    $('rc-sajikan').onclick = async () => {
+      if (rc.wadah === 'piring' && rc.sisi.length < 2) { toast(rc.bahan.has('roti') ? '🍞 Rotinya belum diangkat. Panggang dua sisi, lalu tekan ✅ Angkat.' : '🍞 Taruh ROTI di panggangan dulu.', 3000); return; }
+      if (rc.wadah === 'piring' && !['coklat', 'keju', 'srikaya'].some((b) => rc.bahan.has(b))) { toast('🍞 Pilih isinya dulu: Cokelat, Keju, atau Srikaya.', 2500); return; }
+      stop();
+      if (tutorial) { show('coach', false); S.flags.tutorial_done = true; panel.classList.remove('tutorial'); }
+      // cocokkan racikan dengan item pesanan yang belum disajikan (pilih yang paling pas)
+      let idx = -1, hasil = null;
+      items.forEach((it, i) => {
+        if (selesaiItem[i]) return;
+        const h = nilai(rc, it);
+        if (!hasil || h.stars > hasil.stars) { hasil = h; idx = i; }
+      });
+      const it = items[idx];
+      visitCtx.ideal = it.ideal;
+      if (rc.air > 0 && rc.wadah === 'gelas' && !rc.tumpah) {
+        const sp = $('rc-sendok'); sp.classList.remove('tabur', 'aduk'); void sp.offsetWidth; sp.classList.add('aduk'); audio.sfx.aduk();
+        await sleep(650);
+      }
+      const bonusTip = hasil.stars === 3 && (it.bonus || []).length > 0 && it.bonus.every((b) => rc.bahan.has(b));
+      selesaiItem[idx] = { dish: hasil.dish, stars: hasil.stars, ideal: it.ideal, bonusTip };
+      if (!REPLAY && hasil.stars === 3 && hasil.dish === it.ideal) {
+        S.mahir = S.mahir || {}; S.mahir[it.ideal] = (S.mahir[it.ideal] || 0) + 1;
+        if (S.mahir[it.ideal] === MAHIR && S.malam > BABAK1) setTimeout(() => toast(`⚡ Kamu sudah MAHIR membuat ${RESEP[it.ideal] ? RESEP[it.ideal].nama : it.label}! Sekarang bisa pakai tombol ⚡ Kilat: langsung jadi ★3, ${KILAT_PER_MALAM}× per malam.`, 6000), 1500);
+      }
+      majuTantangan(it, hasil);
+      S.malamLog.bintang.push(hasil.stars); tambahRep(hasil.stars);
+      if (!REPLAY) { S.stat = S.stat || {}; S.stat.gelas = (S.stat.gelas || 0) + 1; if (hasil.stars === 3 && $('scene').classList.contains('gelap')) S.flags.gelap3 = true; }
+      if (pakaiStok) { rc.bahan.forEach((id) => (S.stok[id] = Math.max(0, sisa(id) - 1))); S.stok.gula = Math.max(0, sisa('gula') - rc.gula); }
+      // yang disajikan = gambar racikan pemain sendiri
+      const mangkuk = rc.wadah === 'mangkuk';
+      const slot = items.length > 1 ? selesaiItem.filter(Boolean).length : 0;
+      if (rc.wadah === 'piring' || (RESEP[hasil.dish] && RESEP[hasil.dish].bubur)) showDish(racikSrc(rc.wadah === 'piring' ? (hasil.dish.startsWith('roti_') ? hasil.dish : 'roti_polos') : hasil.dish), slot); else
+      if (hasil.dish === 'mi_goreng') showDish('assets/items/mi_goreng.webp', slot); else
+      showDish(mangkuk ? (rc.bahan.has('mi') ? (rc.air >= 30 ? 'mk' : 'm') + akhiranMi(rc.bahan) : 'assets/items/mangkuk.webp')
+        : (rc.air > 0 ? kunciGelasJadi(rc) : kunciGelasKering(rc.bahan, rc.gula)), slot);
+      audio.sfx.clink();
+      const sisaItem = items.filter((_, i) => !selesaiItem[i]);
+      if (sisaItem.length) {
+        // lanjut racik item berikutnya
+        fxBintang(hasil.stars);
+        if (hasil.stars) audio.sfx.bintang(hasil.stars); else audio.sfx.gagal();
+        tulisPesanan(); reset(); $('rc-sendok').classList.remove('aduk');
+        toast(`${it.label} disajikan. Sekarang: ${sisaItem.map((x) => x.label).join(', ')}.`, 2200);
+        return;
+      }
+      show('racik', false);
+      if (tSabar) { clearInterval(tSabar); tSabar = null; if (sisaT / totalT > 0.6 && hasil.stars >= 2) visitCtx.cepat = true; }
+      const hs = selesaiItem.map((x) => x.stars);
+      const rata = Math.round(hs.reduce((a2, c) => a2 + c, 0) / hs.length);
+      visitCtx.items = selesaiItem; visitCtx.stars = items.length > 1 ? Math.min(...hs) : hasil.stars; visitCtx.dish = hasil.dish;
+      visitCtx.bonusTip = selesaiItem.some((x) => x.bonusTip);
+      if (items.length === 1 && hasil.stars >= 2 && !st.biasa) catatFavorit(curChar, it);
+      await sleep(350);
+      fxBintang(items.length > 1 ? rata : hasil.stars);
+      if (rata) { audio.sfx.bintang(rata); getar([20, 40, 20]); } else { audio.sfx.gagal(); getar(80); }
+      await sleep(900);
+      if (visitCtx.bonusTip) toast('Pas sesuai selera! Pelanggan kasih bonus tip.');
+      let reaksi;
+      if (items.length > 1) {
+        const salah = selesaiItem.findIndex((x) => x.stars === 0);
+        reaksi = (salah >= 0 && rata > 0 && st.hasilSebagian && st.hasilSebagian[items[salah].ideal]) || st.hasil[rata] || st.hasil.default || st.hasil['0'];
+      } else reaksi = (st.reaksiDish && st.reaksiDish[hasil.dish]) || st.hasil[hasil.stars] || st.hasil.default || st.hasil['0'];
+      await runSteps(reaksi);
+      simpan();
+      resolve();
+    };
+    reset();
+    if (tutorial) coachUpdate();
+  });
+}
+
+function deteksi(rc) {
+  const b = rc.bahan;
+  let best = null;
+  for (const [id, r] of Object.entries(RESEP)) {
+    if (r.kering) continue;
+    const ok = r.need.every((x) => b.has(x)) && [...b].every((x) => r.need.includes(x) || r.allow.includes(x));
+    if (ok && (!best || r.need.length > RESEP[best].need.length)) best = id;
+  }
+  if (!best) return 'aneh';
+  // wadah harus cocok: mi & bubur di mangkuk, roti di piring, minuman di gelas
+  if ((RESEP[best].wadah || 'gelas') !== (rc.wadah || 'gelas')) return 'aneh';
+  if (RESEP[best].roti) return rc.sisi.length >= 2 ? best : 'kering';
+  if (RESEP[best].bubur && rc.masak !== 'bubur') return 'aneh';
+  if (best === 'mi_rebus' && rc.masak === 'bubur') return 'aneh';
+  if (best === 'mi_rebus' && rc.goreng) return !punya('kompor2') ? 'aneh' : rc.matang < 25 ? 'kering' : 'mi_goreng';
+  if (rc.air < 20) return 'kering';
+  return best;
+}
+function nilai(rc, st) {
+  const dish = deteksi(rc);
+  let stars = 0;
+  if (dish === st.ideal) stars = 3;
+  else if (st.alt && st.alt[dish]) stars = st.alt[dish];
+  if (stars > 0) {
+    const cap = stars;
+    const [gmin, gmax] = st.gula || [0, 5];
+    const dg = Math.max(0, (rc.gula < gmin ? gmin - rc.gula : rc.gula > gmax ? rc.gula - gmax : 0) - lv('sendok'));
+    let s = 3;
+    if (dg >= 2) s -= 2; else if (dg === 1) s -= 1;
+    if (rc.goreng) { const [a, b] = ZONA_GORENG[lv('kompor')] || ZONA_GORENG[1]; if (rc.matang < a) s -= 1; else if (rc.matang > b + 6) s -= 2; else if (rc.matang > b) s -= 1; }
+    else if (rc.wadah === 'piring') { const [a, b] = ZONA_PANGGANG; const meleset = rc.sisi.filter((m) => m < a || m > b).length; if (rc.sisi.some((m) => m > b + 8)) s -= 2; else s -= meleset; }
+    else if (dish === 'teh_tarik' && rc.tarik < 3) { s -= 1; if (rc.air < AIR_MIN || rc.air > AIR_MAX || rc.tumpah) s -= 1; }
+    else if (rc.air < AIR_MIN || rc.air > AIR_MAX || rc.tumpah) s -= 1;
+    if ((st.wajib || []).some((w) => !rc.bahan.has(w))) s -= 1;
+    if ((st.larang || []).some((w) => rc.bahan.has(w))) s -= 1;
+    stars = Math.max(1, Math.min(cap, s));
+  }
+  return { dish, stars };
+}
+function showDish(nama, slot = 0) {
+  const el = slot === 2 ? $('dish2') : $('dish');
+  $('dish').classList.toggle('kiri', slot >= 1);
+  el.src = nama && nama.includes('/') ? nama : `assets/racik/${nama || 'g_kosong'}.webp`;
+  el.classList.add('on');
+  if (punya('dekor_pendukung')) {
+    const tk = $$(slot === 2 ? 'tatakan2' : 'tatakan');
+    const atur = () => pasangTatakan(el, tk);
+    if (el.complete) atur(); else el.addEventListener('load', atur, { once: true });
+    tk.classList.add('on');
+    if (slot === 2 && $$('tatakan').classList.contains('on')) pasangTatakan($('dish'), $$('tatakan')); // gelas pertama ikut geser ke kiri
+  }
+}
+// tatakan mengikuti posisi & ukuran gelas/mangkuk yang sebenarnya, supaya alasnya pas di tengah tatakan
+function pasangTatakan(el, tk) {
+  const w = el.offsetWidth; if (!w) return;
+  const h = w * ((el.naturalHeight / el.naturalWidth) || 1);
+  const gelas = /\/racik\/[fg]_/.test(el.src);
+  const tw = w * (gelas ? 0.78 : 1.02), th = tw * 281 / 384;
+  // posisi akhir gelas dari CSS (#dish 39%, .kiri 27%, #dish2 51%; top 68,5%), bukan posisi saat animasi berjalan
+  const sc = $('scene'), kiri = (el.id === 'dish2' ? 0.51 : el.classList.contains('kiri') ? 0.27 : 0.39) * sc.clientWidth;
+  const dasar = 0.685 * sc.clientHeight + h * (gelas ? 0.94 : 0.87); // titik tengah alas gelas/mangkuk
+  tk.style.width = tw + 'px'; tk.style.left = (kiri + w / 2 - tw / 2) + 'px'; tk.style.top = (dasar - th * 0.47) + 'px';
+}
+function hideDish() { $('dish').classList.remove('on', 'kiri'); $('dish2').classList.remove('on'); $$('dish3').classList.remove('on'); $$('tatakan').classList.remove('on'); $$('tatakan2').classList.remove('on'); }
+function fxBintang(n) {
+  const fx = $('fx');
+  if (!n) { const f = document.createElement('div'); f.className = 'fx-star'; f.style.left = '44%'; f.style.top = '55%'; f.textContent = '✗'; f.style.color = '#ff7b6b'; fx.appendChild(f); setTimeout(() => f.remove(), 1200); return; }
+  for (let i = 0; i < n; i++) {
+    const f = document.createElement('div'); f.className = 'fx-star'; f.textContent = '★';
+    f.style.left = (34 + i * 12) + '%'; f.style.top = '56%'; f.style.animationDelay = (i * 0.12) + 's';
+    fx.appendChild(f); setTimeout(() => f.remove(), 1500);
+  }
+}
+
+// ---------- REKAP ----------
+function gelar() {
+  const ps = PSIKOLOG.slice().reverse().find(([n]) => (S.psikolog || 0) >= n);
+  if (ps && S.malamLog.curhatBaik) return ps[1];
+  const b = S.malamLog.bintang; const avg = b.length ? b.reduce((a, c) => a + c, 0) / b.length : 0;
+  const akrab = Object.values(S.akrab).reduce((a, c) => a + Math.max(0, c), 0);
+  if (S.malamLog.kasbon > 0 && akrab >= 6) return 'Bank Kasbon Kelurahan';
+  if (avg >= 2.9) return 'Barista Sachet Bintang 5';
+  if (akrab >= 6) return 'Psikolog Tanpa Izin Praktik';
+  if (avg < 1.5) return 'Peracik Eksperimental';
+  return 'Penjaga Warkop Magang';
+}
+function rekap() {
+  hideDialog(); show('hud', false); show('toast', false);
+  S.selesai[S.malam] = true;
+  if (DATA && DATA.episode && !REPLAY) S.ep = Math.max(S.ep || 0, DATA.episode);
+  const L = S.malamLog; const b = L.bintang;
+  const avg = b.length ? (b.reduce((a, c) => a + c, 0) / b.length) : 0;
+  L.quote = L.quoteCandidate || { who: 'Bang Jali', text: 'Buat Mas, gratis. Asal kopinya gratis juga.' };
+  L.gelar = gelar();
+  S.riwayat = S.riwayat || {};
+  S.riwayat[S.malam] = { gelar: L.gelar, kasbon: L.kasbon, pendapatan: L.pendapatan };
+  simpan();
+  $('rk-malam').textContent = S.malam;
+  $('rk-isi').innerHTML = `
+    <div class="rk-row"><span>Pendapatan malam ini</span><span>${rupiah(L.pendapatan)}</span></div>
+    ${L.modal ? `<div class="rk-row"><span>Modal belanja</span><span>−${rupiah(L.modal)}</span></div>
+    <div class="rk-row"><span>${L.pendapatan >= L.modal ? 'Untung bersih' : 'Belum balik modal'}</span><span>${rupiah(L.pendapatan - L.modal)}</span></div>
+    <div class="rk-note">Sisa stok tidak hilang, bisa dipakai malam berikutnya.</div>` : ''}
+    ${L.alat ? `<div class="rk-row"><span>Beli alat (dipakai selamanya)</span><span>−${rupiah(L.alat)}</span></div>` : ''}
+    <div class="rk-row"><span>Uang di laci</span><span>${rupiah(S.uang)}</span></div>
+    <div class="rk-row"><span>Rata-rata racikan</span><span>${'★'.repeat(Math.round(avg))}${'☆'.repeat(3 - Math.round(avg))} (${avg.toFixed(1)})</span></div>
+    <div class="rk-row"><span>Pelanggan dilayani</span><span>${L.pelanggan}</span></div>
+    <div class="rk-row"><span>Kasbon tercatat</span><span>${L.kasbon}</span></div>
+    ${rating() != null ? `<div class="rk-row rk-pk" id="rk-pk"><span>📍 Rating PetaKita</span><span>★ ${rating().toFixed(1).replace('.', ',')}${L.rtAwal != null ? ` <small>${rating() >= L.rtAwal ? '▲' : '▼'} ${Math.abs(rating() - L.rtAwal).toFixed(1).replace('.', ',')}</small>` : ''}</span></div>` : ''}
+    ${S.malam >= 4 ? barRep() : ''}
+    <div id="rk-emas"></div>
+    <div class="rk-gelar">Gelar malam ini:<br>“${esc(L.gelar)}”</div>
+    <div class="rk-cat">${DATA && DATA.bebas ? `📅 ${esc(DATA.tanggal)} selesai.${L.catatanBaru ? ` 📖 ${L.catatanBaru} halaman baru di Buku Catatan.` : ''}` : `📖 ${L.catatanBaru || 0} halaman baru di Buku Catatan.` + (S.malam === 1 ? ' Ada satu baris yang dicoret…' : (S.malam === 2 ? ' Ada catatan baru: "Yang Aku Tahu".' : ' Catatan "Yang Aku Tahu" diperbarui.'))}</div>`;
+  tawarEmas(avg);
+  if (!REPLAY) cekLencana(true);
+  $('rk-kepribadian').hidden = !(S.malam > BABAK1 && S.malam % 7 === 0);
+  $('rk-pasang').hidden = !bisaPasang();
+  $('rk-mode').hidden = !REPLAY;
+  if (!REPLAY) online.track('malam_selesai', S.malam, { bintang: +avg.toFixed(2), uang: S.uang, untung: L.pendapatan - (L.modal || 0) });
+  const cloud = $('rk-cloud');
+  cloud.hidden = true;
+  if (online.aktif && !REPLAY) {
+    if (online.pengguna()) online.simpanCloud(S).then((ok) => { if (ok) toast('☁️ Progres tersimpan di cloud.'); });
+    else { cloud.hidden = false; cloud.onclick = () => masuk(); }
+  }
+  show('scr-rekap'); $('scr-rekap').classList.toggle('emas', punya('dekor_pendukung'));
+  audio.ambience(false); audio.jingle();
+}
+$('rk-kartu').onclick = () => { audio.sfx.tap(); kartuMalam(); };
+$('rk-kepribadian').onclick = () => { audio.sfx.tap(); kartuKepribadian(); };
+$('rk-pasang').onclick = () => pasang();
+$('rk-lanjut').onclick = () => {
+  audio.sfx.tap(); show('scr-rekap', false);
+  if (REPLAY) { selesaiUlang(); papanProgres(); toast('Mode Ulang selesai. Catatan baru sudah masuk Buku Catatan.', 3000); return; }
+  penutup();
+};
+
+async function penutup() {
+  show('scr-penutup');
+  // baris terakhir "MALAM N": tulis "segera hadir" hanya kalau malam itu memang belum dirilis
+  const lines = DATA.penutup.map((t) => {
+    const m = t.match(/^MALAM (\d+)/);
+    if (!m) return t;
+    const n = +m[1];
+    return adaMalam(n) ? `MALAM ${n} menunggumu` : `MALAM ${n} — segera hadir`;
+  });
+  for (let i = 0; i < lines.length; i++) {
+    const el = $('pn-text');
+    el.textContent = lines[i]; el.className = i === lines.length - 1 ? 'besar' : '';
+    el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
+    if (i === 1) { audio.sfx.kedip(); getar(60); }
+    await new Promise((r) => ($('scr-penutup').onclick = () => { audio.sfx.tap(); r(); }));
+  }
+  show('scr-penutup', false);
+  papanProgres();
+}
+
+// ---------- KARTU MALAM (untuk dibagikan) ----------
+async function kartuMalam() {
+  toast('Membuat Kartu Malam…', 1500);
+  await document.fonts.ready;
+  const W = 1080, H = 1920, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const bg = await loadImg('assets/bg/judul.webp');
+  x.drawImage(bg, 0, 0, W, W * bg.height / bg.width);
+  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(12,12,26,.35)'); g.addColorStop(.5, 'rgba(12,12,26,.55)'); g.addColorStop(1, 'rgba(12,12,26,.92)');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  x.textAlign = 'center';
+  x.fillStyle = '#ffd596'; x.font = '84px Judul'; x.fillText('WARKOP SIMULATOR', W / 2, 170);
+  x.fillStyle = '#7dffb6'; x.font = '54px Tulisan'; x.fillText(`Malam ${S.malam} · Malam yang Berulang`, W / 2, 250);
+  // kutipan
+  const L = S.malamLog;
+  x.fillStyle = 'rgba(246,234,210,.96)'; roundRect(x, 90, 1000, W - 180, 470, 30); x.fill();
+  x.fillStyle = '#2a1d14'; x.font = '56px Tulisan';
+  wrap(x, `“${L.quote.text}”`, W / 2, 1110, W - 280, 70);
+  x.font = 'bold 40px Nunito'; x.fillStyle = '#8a3d12'; x.fillText(`— ${L.quote.who}`, W / 2, 1420);
+  // statistik
+  x.fillStyle = '#fff1dc'; x.font = 'bold 44px Nunito';
+  const b = L.bintang; const avg = b.length ? b.reduce((a, c2) => a + c2, 0) / b.length : 0;
+  x.fillText(`${rupiah(L.pendapatan)}  ·  ${'★'.repeat(Math.round(avg))}${'☆'.repeat(3 - Math.round(avg))}  ·  ${L.kasbon} kasbon`, W / 2, 1580);
+  x.fillStyle = '#ffd596'; x.font = '60px Tulisan'; x.fillText(`Gelar: ${L.gelar}`, W / 2, 1680);
+  x.fillStyle = 'rgba(255,241,220,.7)'; x.font = '36px Nunito'; x.fillText('Main gratis: warkopsimulator.pages.dev', W / 2, 1830);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+  const file = new File([blob], `kartu-malam-${S.malam}.jpg`, { type: 'image/jpeg' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: 'Warkop Simulator', text: `Gelar saya malam ini: ${L.gelar} ☕ warkopsimulator.pages.dev` }).catch(() => {});
+  } else {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
+    toast('Kartu Malam tersimpan. Bagikan ke Story/WA ya!');
+  }
+}
+// ---------- KARTU BAGIKAN (umum) ----------
+async function bagikanKartu({ judul, sub, besar, isi = [], kaki, nama, ikon }) {
+  toast('Membuat kartu…', 1500);
+  await document.fonts.ready;
+  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const bg = await loadImg(['assets/bg/warkop.webp', 'assets/bg/warkop_1.webp', 'assets/bg/warkop_2.webp', 'assets/bg/warkop_3.webp'][Math.min(3, levelRep())]);
+  x.drawImage(bg, 0, -380, W, W * bg.height / bg.width);
+  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(12,12,26,.25)'); g.addColorStop(.45, 'rgba(12,12,26,.75)'); g.addColorStop(1, 'rgba(12,12,26,.95)');
+  x.fillStyle = g; x.fillRect(0, 0, W, H); x.textAlign = 'center';
+  x.fillStyle = '#ffd596'; x.font = '64px Judul'; x.fillText('WARKOP SIMULATOR', W / 2, 120);
+  x.fillStyle = '#7dffb6'; x.font = '48px Tulisan'; x.fillText(sub, W / 2, 190);
+  x.fillStyle = 'rgba(246,234,210,.97)'; roundRect(x, 80, ikon ? 380 : 420, W - 160, ikon ? 720 : 640, 36); x.fill();
+  if (ikon) { const ik = await loadImg(ikon); x.save(); x.shadowColor = 'rgba(255,200,80,.8)'; x.shadowBlur = 50; x.drawImage(ik, W / 2 - 150, 230, 300, 300); x.restore(); }
+  x.fillStyle = '#8a3d12'; x.font = 'bold 40px Nunito'; x.fillText(judul, W / 2, 500 + (ikon ? 80 : 0));
+  const dy = ikon ? 80 : 0;
+  x.fillStyle = '#2a1d14'; x.font = '84px Tulisan'; wrap(x, besar, W / 2, 610 + dy, W - 260, 92);
+  x.font = 'bold 36px Nunito'; x.fillStyle = '#4a3322'; isi.forEach((t, i) => x.fillText(t, W / 2, 820 + dy + i * 56));
+  x.fillStyle = '#ffd596'; x.font = '44px Tulisan'; if (kaki) wrap(x, kaki, W / 2, 1150, W - 160, 52);
+  x.fillStyle = 'rgba(255,241,220,.75)'; x.font = '34px Nunito'; x.fillText('Main gratis: warkopsimulator.pages.dev', W / 2, 1300);
+  if (adalahPentraktir()) {
+    const eg = x.createLinearGradient(0, 0, W, H); eg.addColorStop(0, '#fff2b0'); eg.addColorStop(.5, '#e0a22e'); eg.addColorStop(1, '#fff2b0');
+    x.save(); x.strokeStyle = eg; x.lineWidth = 18; x.shadowColor = 'rgba(255,200,80,.9)'; x.shadowBlur = 30; roundRect(x, 24, 24, W - 48, H - 48, 40); x.stroke(); x.restore();
+    x.fillStyle = '#ffd35c'; x.font = 'bold 30px Nunito'; x.fillText('☕ Pentraktir Kopi', W / 2, 1250);
+  }
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+  const file = new File([blob], `${nama || 'kartu'}.jpg`, { type: 'image/jpeg' });
+  online.track('bagikan', S.malam, { jenis: nama });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file], title: 'Warkop Simulator', text: `${judul}: ${besar} ☕ warkopsimulator.pages.dev` }).catch(() => {});
+  else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); toast('Kartu tersimpan. Bagikan ke Story/WA ya!'); }
+}
+
+// ---------- LENCANA ----------
+const LENCANA = [
+  { id: 'cucu', nama: 'Cucu Mbah Kus', ket: 'Memecahkan malam yang berulang.', cek: () => S.flags.loop_pecah },
+  { id: 'dukun', nama: 'Dukun Kopi', ket: 'Menebak pesanan sebelum pelanggan bicara.', cek: () => S.flags.jali_ditebak || S.flags.dodi_ijah },
+  { id: 'gelap', nama: 'Barista Gelap Gulita', ket: 'Racikan sempurna saat mati lampu.', cek: () => S.flags.gelap3 },
+  { id: 'viral', nama: 'Viral Seumur Jagung', ket: 'Dapat bintang 5 dari live Laras.', cek: () => S.flags.viral },
+  { id: 'rentenir', nama: 'Rentenir Berhati Malaikat', ket: 'Mengizinkan 5 kasbon.', cek: () => (S.kasbon || []).length >= 5 },
+  { id: 'psikolog', nama: 'Psikolog Tanpa Izin Praktik', ket: '8 kali menanggapi curhat dengan pas.', cek: () => (S.psikolog || 0) >= 8 },
+  { id: 'tenda', nama: 'Naik Kelas', ket: 'Warkop jadi Warung Tenda.', cek: () => levelRep() >= 1 },
+  { id: 'kampung', nama: 'Kebanggaan Kampung', ket: 'Warkop jadi Warkop Kampung.', cek: () => levelRep() >= 3 },
+  { id: 'bintang5', nama: 'Bintang Lima PetaKita', ket: 'Rating 4,8+ dari 30 ulasan.', cek: () => (S.ulasan || []).length >= 30 && rating() >= 4.8 },
+  { id: 'gelas500', nama: 'Tangan Besi', ket: 'Menyeduh 500 gelas & mangkuk.', cek: () => ((S.stat || {}).gelas || 0) >= 500 },
+  { id: 'gorengan', nama: 'Juragan Gorengan', ket: 'Menjual 200 gorengan.', cek: () => ((S.stat || {}).gorengan || 0) >= 200 },
+  { id: 'sultan', nama: 'Sultan Gang Sempit', ket: 'Uang laci tembus Rp1.000.000.', cek: () => S.uang >= 1000000 },
+  { id: 'beruntun7', nama: 'Tak Pernah Libur', ket: 'Jaga beruntun 7 hari.', cek: () => ((S.beruntun || {}).maks || 0) >= 7 },
+  { id: 'begadang', nama: 'Kalong Sejati', ket: 'Menjaga 50 malam.', cek: () => S.malam >= 50 },
+  { id: 'pendukung', nama: 'Pentraktir Kopi', ket: 'Mentraktir kopi developer.', cek: () => S.alat && S.alat.dekor_pendukung },
+];
+function cekLencana(diRekap) {
+  S.lencana = S.lencana || {}; const baru = [];
+  LENCANA.forEach((l) => { if (!S.lencana[l.id] && l.cek()) { S.lencana[l.id] = S.malam; baru.push(l); } });
+  if (!baru.length) return;
+  simpan(); audio.sfx.bintang(3);
+  baru.forEach((l) => online.track('lencana', S.malam, { id: l.id }));
+  if (diRekap) $('rk-emas').insertAdjacentHTML('beforebegin', baru.map((l) => `<div class="lc-baru" data-id="${l.id}"><img src="assets/lencana/${l.id}.webp" alt=""><div>Lencana baru: <b>${l.nama}</b><small>${l.ket} Ketuk untuk bagikan.</small></div></div>`).join(''));
+  document.querySelectorAll('.lc-baru').forEach((el) => (el.onclick = () => { const l = LENCANA.find((z) => z.id === el.dataset.id); bagikanKartu({ judul: '🏅 Lencana Baru', sub: `Malam ${S.malam}`, besar: l.nama, isi: [l.ket], kaki: 'Kamu bisa dapat lencana ini juga?', nama: 'lencana-' + l.id, ikon: `assets/lencana/${l.id}.webp` }); }));
+}
+function bukaLencana() {
+  S.lencana = S.lencana || {};
+  const n = Object.keys(S.lencana).length;
+  bukaModal(`<h3>🏅 Lencana (${n}/${LENCANA.length})</h3><p class="set-note">Ketuk lencana yang sudah didapat untuk dibagikan.</p><div class="lc-grid">${LENCANA.map((l) => S.lencana[l.id]
+    ? `<button class="lc-item ok" data-id="${l.id}"><img src="assets/lencana/${l.id}.webp" alt=""><b>${l.nama}</b><small>${l.ket}</small></button>`
+    : `<div class="lc-item"><img class="kunci" src="assets/lencana/${l.id}.webp" alt=""><b>???</b><small>${l.ket}</small></div>`).join('')}</div>
+    ${S.malam > BABAK1 ? '<button class="btn primary" id="lc-kep" style="width:100%;margin-top:3cqw">🪪 Kartu Kepribadian Penjaga Warkop</button>' : ''}`);
+  document.querySelectorAll('.lc-item.ok').forEach((b) => (b.onclick = () => { const l = LENCANA.find((z) => z.id === b.dataset.id); bagikanKartu({ judul: '🏅 Lencana', sub: `Malam ${S.malam}`, besar: l.nama, isi: [l.ket], kaki: 'Kamu bisa dapat lencana ini juga?', nama: 'lencana-' + l.id, ikon: `assets/lencana/${l.id}.webp` }); }));
+  if ($('lc-kep')) $('lc-kep').onclick = kartuKepribadian;
+}
+
+// ---------- KARTU KEPRIBADIAN PENJAGA WARKOP ----------
+function tipeKepribadian() {
+  const st = S.stat || {}, ks = (S.kasbon || []).length, ps = S.psikolog || 0, r = rating();
+  const tipe = [
+    [ps >= 6, 'Si Pendengar', 'Orang datang buat kopi, pulang bawa solusi hidup. Gratis, tanpa antre.', 'pendengar'],
+    [ks >= 4, 'Bank Kasbon Berjalan', 'Hatimu lembut, laci kosong. Satu kampung berutang budi (dan uang) padamu.', 'rentenir'],
+    [(st.gorengan || 0) >= 80, 'Juragan Gorengan', 'Bau minyak goreng adalah parfum andalanmu.', 'gorengan'],
+    [r != null && r >= 4.7, 'Dukun Kopi', 'Belum ditanya sudah tahu pesanannya. Pelanggan curiga kamu punya indra keenam.', 'dukun'],
+    [true, 'Kalong Santai', 'Begadang tiap malam, tetap tenang. Kopi adalah bahan bakarmu.', 'kalong'],
+  ].find((t) => t[0]);
+  return { nama: tipe[1], ket: tipe[2], ikon: `assets/lencana/${tipe[3]}.webp` };
+}
+function kartuKepribadian() {
+  const t = tipeKepribadian(), st = S.stat || {};
+  bagikanKartu({ judul: '🪪 Tipe Penjaga Warkop', sub: `Malam ${S.malam}`, besar: t.nama, nama: 'kepribadian', ikon: t.ikon,
+    isi: [`☕ ${st.gelas || 0} gelas diseduh`, `🍤 ${st.gorengan || 0} gorengan terjual`, `🛋️ ${S.psikolog || 0} curhat tertangani`, `🏮 ${REP[levelRep()].nama}${rating() != null ? ' · ★ ' + rating().toFixed(1).replace('.', ',') : ''}`],
+    kaki: t.ket });
+}
+
+// ---------- JAGA BERUNTUN (hadiah harian) ----------
+const HADIAH_HARIAN = [{ kopi: 2 }, { gula: 5 }, { susu: 2, teh: 2 }, { mi: 2 }, { gorengan: 4 }, { kopi: 3, gula: 5 }, { uang: 20000 }];
+function cekBeruntun() {
+  if (REPLAY || !S.prologDone) return;
+  const tgl = (d) => d.toLocaleDateString('en-CA');
+  const hari = tgl(new Date()), kemarin = tgl(new Date(Date.now() - 864e5));
+  const b = S.beruntun = S.beruntun || { n: 0, maks: 0, last: null };
+  if (b.last === hari) return;
+  b.n = b.last === kemarin ? b.n + 1 : 1; b.last = hari; b.maks = Math.max(b.maks || 0, b.n);
+  const h = HADIAH_HARIAN[(b.n - 1) % 7];
+  S.stok = S.stok || {};
+  Object.entries(h).forEach(([k, v]) => { if (k === 'uang') S.uang += v; else S.stok[k] = (S.stok[k] || 0) + v; });
+  store.save(S); online.track('beruntun', S.malam, { n: b.n });
+  const nama = { kopi: 'kopi', gula: 'sdk gula', susu: 'susu', teh: 'teh', mi: 'mi', gorengan: 'gorengan', uang: '' };
+  const isi = Object.entries(h).map(([k, v]) => (k === 'uang' ? rupiah(v) : `${v} ${nama[k]}`)).join(' + ');
+  setTimeout(() => {
+    bukaModal(`<h3>🔥 Jaga Beruntun: ${b.n} hari</h3><p>Pakde mampir pagi-pagi: <i>"Rajin bener kamu. Nih, Pakde bawain sesuatu."</i></p>
+      <div class="bt-hadiah">🎁 ${isi}</div>
+      <div class="bt-hari">${HADIAH_HARIAN.map((_, i) => `<span class="${i < ((b.n - 1) % 7) + 1 ? 'ok' : ''}">${i === 6 ? '💰' : '☕'}<small>H${i + 1}</small></span>`).join('')}</div>
+      <p class="set-note">Buka game tiap hari supaya beruntun tidak putus. Hari ke-7: bonus uang!</p>
+      <button class="btn primary" id="bt-ok" style="width:100%">Siap, Pakde!</button>`);
+    $('bt-ok').onclick = () => { audio.sfx.koin(); show('modal', false); };
+  }, 600);
+}
+
+// ---------- ADEGAN LAYAR PENUH & KABAR UPDATE ----------
+function adeganCG(st) {
+  return new Promise((resolve) => {
+    hideDialog();
+    let el = $('cg'); if (!el) { el = document.createElement('div'); el.id = 'cg'; $('stage').appendChild(el); }
+    el.innerHTML = `<img src="${st.img}" alt=""><p></p><small>Ketuk untuk lanjut</small>`; el.hidden = false;
+    requestAnimationFrame(() => el.classList.add('on'));
+    let i = 0; const p = el.querySelector('p'); p.textContent = st.text[0];
+    el.onclick = () => { audio.sfx.tap(); i++; if (i < st.text.length) { p.textContent = st.text[i]; return; } el.onclick = null; el.classList.remove('on'); setTimeout(() => { el.hidden = true; resolve(); }, 500); };
+  });
+}
+function kabarUpdate() {
+  return new Promise((resolve) => {
+    online.track('teaser', S.malam);
+    bukaModal(`<h3>🔧 Kabar dari Developer</h3>
+      <p>Cerita besar <b>KopiKita</b> dimulai! Pak Harjo, koin 1998, dan janji yang belum ditepati Mbah Kus akan terungkap pelan-pelan.</p>
+      <p>Kelanjutannya muncul <b>mulai malam berikutnya</b>, satu bagian setiap beberapa malam, di sela pelanggan, curhat, dan upgrade seperti biasa. Simak terus dan cek 📖 Buku Catatan.</p>
+      <p class="set-note">Game ini dibuat satu orang. Kalau mau menemani prosesnya, boleh traktir kopi ☕. Kalau tidak, cukup terus main dan ceritakan ke teman. Itu sudah sangat membantu.</p>
+      <div class="em-aksi"><a class="btn saweria" href="https://saweria.co/ahmddzul" target="_blank" rel="noopener" style="margin:0">☕ Traktir Kopi</a><button class="btn primary" id="kb-ok">Lanjut Jaga Warkop</button></div>`);
+    const tutup = () => { show('modal', false); resolve(); };
+    $('kb-ok').onclick = () => { audio.sfx.tap(); tutup(); };
+    const obs = new MutationObserver(() => { if ($('modal').hidden) { obs.disconnect(); resolve(); } });
+    obs.observe($('modal'), { attributes: true, attributeFilter: ['hidden'] });
+  });
+}
+const IMG = new Map();
+function loadImg(src) {
+  if (!IMG.has(src)) IMG.set(src, new Promise((r, j) => { const i = new Image(); i.onload = () => (i.decode ? i.decode().catch(() => {}) : Promise.resolve()).then(() => r(i)); i.onerror = () => { IMG.delete(src); j(new Error(src)); }; i.src = src; }));
+  return IMG.get(src);
+}
+function preload(srcs, maxMs = 8000) {
+  return Promise.race([Promise.allSettled(srcs.map(loadImg)), sleep(maxMs)]);
+}
+function gambarMalam(data) {
+  const set = new Set(['assets/items/gelas.webp', 'assets/items/mangkuk.webp', 'assets/items/termos.webp', 'assets/items/termos_besar.webp', 'assets/items/sendok.webp', 'assets/items/rak_gorengan.webp', ...GORENGAN.map((g) => `assets/items/${g.id}.webp`)]);
+  BAHAN.forEach((b) => set.add(`assets/items/${b.img}.webp`));
+  Object.keys(RESEP).forEach((d) => set.add(`assets/items/${d}.webp`));
+  const walk = (o) => {
+    if (Array.isArray(o)) return o.forEach(walk);
+    if (o && typeof o === 'object') {
+      if (o.t === 'enter') ['netral', 'senang', 'sedih', 'kaget'].forEach((e) => set.add(charSrc(o.who, e)));
+      if (o.t === 'cg') set.add(o.img);
+      Object.values(o).forEach(walk);
+    }
+  };
+  walk(data.visits); if (data.katalog) walk(data.katalog);
+  { const t = Math.min(3, levelRep()); if (t) { set.add(`assets/bg/warkop_${t}.webp`); set.add(`assets/bg/meja_${t}.webp`); } if (t < 3) set.add(`assets/bg/warkop_${t + 1}.webp`); }
+  gambarRacik().forEach((g) => set.add(g)); set.add('assets/items/mi_goreng.webp'); [3, 4, 5, 6].forEach((i) => set.add(`assets/racik/wajan_${i}.webp`));
+  return [...set];
+}
+function roundRect(x, X, Y, w, h, r) { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); }
+function wrap(x, text, cx, y, maxW, lh) {
+  const words = text.split(' '); let line = '';
+  for (const w of words) { const t = line ? line + ' ' + w : w; if (x.measureText(t).width > maxW && line) { x.fillText(line, cx, y); y += lh; line = w; } else line = t; }
+  x.fillText(line, cx, y);
+}
+
+// ---------- AKUN, LAPORAN, DASBOR ADMIN ----------
+async function renderAkun() {
+  const box = $('st-akun'); if (!box) return;
+  const u = online.pengguna();
+  if (!u) {
+    box.innerHTML = `<p class="set-note">Opsional. Masuk dengan Google agar progres tersimpan di cloud dan aman kalau ganti HP.</p>
+      <button class="btn primary" id="st-masuk" style="width:100%">Masuk dengan Google</button>`;
+    $('st-masuk').onclick = () => masuk();
+    return;
+  }
+  box.innerHTML = `<p class="set-note">Masuk sebagai <b>${esc(u.email || '')}</b></p>
+    <div class="set-grid"><button class="btn" id="st-cloud">Simpan ke Cloud</button><button class="btn" id="st-keluar">Keluar</button>
+    <span id="st-admin-slot"></span><button class="btn" id="st-hapus">Hapus Akun & Data</button></div>`;
+  $('st-cloud').onclick = async () => toast((await online.simpanCloud(S)) ? '☁️ Tersimpan di cloud.' : 'Gagal menyimpan. Coba lagi.');
+  $('st-keluar').onclick = async () => { await online.keluar(); toast('Kamu sudah keluar. Progres di HP ini tetap ada.'); renderAkun(); };
+  $('st-hapus').onclick = async () => {
+    const b = $('st-hapus');
+    if (b.dataset.yakin !== '1') { b.dataset.yakin = '1'; b.textContent = 'Yakin? Data cloud hilang permanen. Tap lagi'; return; }
+    try { await online.hapusAkun(); toast('Akun dan data cloud sudah dihapus. Progres di HP ini tetap ada.', 4000); renderAkun(); }
+    catch (e) { toast('Gagal menghapus: ' + e.message, 4000); }
+  };
+  if (await online.isAdmin()) {
+    const slot = $('st-admin-slot'); if (!slot) return;
+    slot.outerHTML = '<button class="btn primary" id="st-dasbor">📊 Dasbor Admin</button>';
+    $('st-dasbor').onclick = bukaDasbor;
+  } else { const slot = $('st-admin-slot'); if (slot) slot.remove(); }
+}
+function bukaLapor() {
+  bukaModal(`<h3>Lapor Bug / Saran</h3><p class="set-note">Ceritakan apa yang terjadi atau idemu. Versi game dan jenis HP ikut terkirim otomatis.</p>
+    <textarea id="lp-isi" maxlength="2000" placeholder="Contoh: di Malam 2, tombol Sajikan tidak bisa ditekan…"></textarea><button class="btn primary" id="lp-kirim">Kirim</button>`);
+  $('lp-kirim').onclick = async () => {
+    const t = $('lp-isi').value.trim();
+    if (t.length < 3) return toast('Tulis sedikit lagi ya.');
+    try { await online.laporBug(t); show('modal', false); toast('Terima kasih! Laporanmu sudah terkirim.'); }
+    catch (e) { toast('Gagal mengirim: ' + e.message, 4000); }
+  };
+}
+async function bukaDasbor(tab = 'ringkas') {
+  bukaModal('<h3>📊 Dasbor Admin</h3><p class="set-note">Memuat data…</p>');
+  let d;
+  try { d = (store.UJI && window.__dbPalsu) || await online.statistik(); } catch (e) { $('modal-body').innerHTML = `<h3>📊 Dasbor Admin</h3><p>Gagal memuat: ${esc(e.message)}</p><button class="btn" id="db-ulang">Coba lagi</button>`; $('db-ulang').onclick = () => bukaDasbor(tab); return; }
+  const TAB = [['ringkas', '📈', 'Ringkasan'], ['cerita', '🧭', 'Cerita'], ['laporan', '🐞', 'Laporan'], ['traktir', '☕', 'Pentraktir'], ['umum', '📢', 'Pengumuman']];
+  const nLap = (d.laporan || []).length;
+  $('modal-body').innerHTML = `<h3>📊 Dasbor Admin</h3>
+    <div class="db-tabs">${TAB.map(([k, i, l]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}"><span>${i}</span>${l}${k === 'laporan' && nLap ? `<em>${nLap}</em>` : ''}</button>`).join('')}</div>
+    <div id="db-isi"></div>`;
+  document.querySelectorAll('.db-tabs button').forEach((b) => (b.onclick = () => { audio.sfx.tap(); document.querySelectorAll('.db-tabs button').forEach((x) => x.classList.toggle('on', x === b)); isiTab(b.dataset.tab); }));
+  const kpi = (l, v, sub) => `<div class="db-kpi"><b>${v ?? '–'}</b><small>${l}</small>${sub ? `<i>${sub}</i>` : ''}</div>`;
+  const kosong = '<p class="set-note">Belum ada data.</p>';
+  const daftar = (arr, f) => (arr && arr.length ? arr.map(f).join('') : '<p class="set-note">Belum ada.</p>');
+  const isi = (h) => { $('db-isi').innerHTML = h; $('modal-body').scrollTop = 0; };
+  const TABS = {
+    ringkas() {
+      const maxH = Math.max(1, ...(d.harian || []).map((x) => x.pemain));
+      const harian = (d.harian || []).map((x) => `<div class="db-bar" title="${x.tgl}: ${x.pemain}"><i style="height:${(x.pemain / maxH) * 100}%"></i><b>${x.pemain >= 1000 ? (x.pemain / 1000).toFixed(1) + 'k' : x.pemain}</b><span>${String(x.tgl).slice(8, 10)}</span></div>`).join('');
+      isi(`<div class="db-grid">${kpi('Aktif hari ini', d.aktif_hari_ini)}${kpi('Aktif 7 hari', d.aktif_7_hari)}${kpi('Aktif 30 hari', d.aktif_30_hari)}
+        ${kpi('Total pemain', d.pemain_total)}${kpi('Baru 7 hari', d.baru_7_hari)}${kpi('Pasang di HP', d.pasang)}
+        ${kpi('Kembali H+1', d.retensi && d.retensi.h1 != null ? d.retensi.h1 + '%' : '–')}${kpi('Kembali H+7', d.retensi && d.retensi.h7 != null ? d.retensi.h7 + '%' : '–')}${kpi('Rata sesi', d.sesi_rata_menit != null ? d.sesi_rata_menit + ' mnt' : '–')}</div>
+        <div class="set-sec">Pemain aktif per hari (14 hari)</div><div class="db-harian">${harian || kosong}</div>
+        <div class="set-sec">Perangkat (7 hari)</div>${daftar(d.perangkat, (x) => `<div class="db-row"><span>${esc(x.nama)}</span><b>${x.pemain}</b></div>`)}
+        <button class="btn" id="db-muat">🔄 Muat ulang data</button>`);
+      $('db-muat').onclick = () => bukaDasbor('ringkas');
+    },
+    cerita() {
+      const c0 = (d.corong && d.corong[0] && d.corong[0].pemain) || 1;
+      const corong = (d.corong || []).map((x) => `<div class="db-row"><span>${esc(x.tahap)}</span><div class="db-meter"><i style="width:${(x.pemain / c0) * 100}%"></i></div><b>${x.pemain} · ${Math.round((x.pemain / c0) * 100)}%</b></div>`).join('');
+      const grup = {}; (d.pilihan || []).forEach((p) => (grup[p.kunci] = grup[p.kunci] || []).push(p));
+      const pilihan = Object.entries(grup).map(([k, arr]) => {
+        const tot = arr.reduce((a, x) => a + x.jumlah, 0);
+        return `<details class="db-pil"><summary>${esc(k)} <small>${tot}×</small></summary>${arr.map((x) => `<div class="db-row"><span>${esc(x.label)}</span><div class="db-meter"><i style="width:${(x.jumlah / tot) * 100}%"></i></div><b>${Math.round((x.jumlah / tot) * 100)}%</b></div>`).join('')}</details>`;
+      }).join('');
+      isi(`<div class="db-sub"><button class="on" data-s="corong">Corong cerita</button><button data-s="pilihan">Pilihan pemain</button></div>
+        <div data-p="corong"><p class="set-note">Berapa pemain yang menyelesaikan tiap malam (dibanding yang membuka game).</p>${corong || kosong}</div>
+        <div data-p="pilihan" hidden><p class="set-note">40 pilihan paling sering muncul. Ketuk untuk melihat jawaban pemain.</p>${pilihan || kosong}</div>`);
+      subTab();
+    },
+    laporan() {
+      isi(`<div class="db-sub"><button class="on" data-s="lap">Laporan pemain (${nLap})</button><button data-s="err">Error (3 hari)</button></div>
+        <div data-p="lap"><p class="set-note">Ketuk ✓ setelah ditangani, laporan akan hilang dari daftar.</p>
+          ${daftar(d.laporan, (x) => `<div class="db-item db-lap"><div><small>${new Date(x.waktu).toLocaleString('id-ID')} · ${esc(x.perangkat || '')} · v${esc(x.versi || '')}</small><br>${esc(x.pesan)}</div><button class="db-ok" data-selesai="${x.id}" title="Tandai selesai">✓</button></div>`)}</div>
+        <div data-p="err" hidden>${daftar(d.error, (x) => `<div class="db-item"><b>${x.jumlah}×</b> ${esc(x.pesan)}<br><small>terakhir ${new Date(x.terakhir).toLocaleString('id-ID')}</small></div>`)}</div>`);
+      subTab();
+      document.querySelectorAll('[data-selesai]').forEach((b) => (b.onclick = async () => {
+        try { await online.adminLaporanSelesai(+b.dataset.selesai); b.closest('.db-lap').remove(); d.laporan = d.laporan.filter((x) => x.id !== +b.dataset.selesai); toast('Laporan ditandai selesai'); } catch (e) { toast('Gagal: ' + e.message, 3500); }
+      }));
+    },
+    traktir() {
+      isi(`<div class="db-sub"><button class="on" data-s="beri">Beri hadiah</button><button data-s="tanpa">Tanpa kode</button><button data-s="papan">Daftar & kode</button></div>
+        <div data-p="beri">
+          <p class="set-note"><b>Cara tercepat.</b> Minta pentraktir mengirim Kode Pemain-nya (WK-XXXXXXXX, ada di halaman Para Pentraktir Kopi). Hadiah langsung masuk saat dia membuka game, tanpa kode KOPI.</p>
+          <div class="db-form"><input id="db-wk" placeholder="Kode Pemain, contoh WK-1Q4XIP4J" maxlength="14" autocapitalize="characters"><input id="db-bnama" placeholder="Nama di daftar Pentraktir" maxlength="40"><input id="db-bpesan" placeholder="Pesan (opsional)" maxlength="120"></div>
+          <button class="btn primary" id="db-beri">🎁 Beri Paket Pentraktir</button>
+          <div class="set-sec">Atau buat kode hadiah (cara lama)</div>
+          <div class="db-form"><input id="db-nama" placeholder="Untuk siapa" maxlength="40"></div>
+          <div class="set-grid"><button class="btn" id="db-kode">Buat Kode KOPI</button><button class="btn" id="db-tambah">Tambah nama saja ke daftar</button></div>
+          <div id="db-kode-hasil"></div></div>
+        <div data-p="tanpa" hidden><p class="set-note">Traktiran Saweria 30 hari terakhir yang <b>lupa menempel kode</b>. Masukkan Kode Pemain mereka untuk mengirim hadiah.</p><div id="db-tanpa"><p class="set-note">Memuat…</p></div></div>
+        <div data-p="papan" hidden><div id="db-kode-list"><p class="set-note">Memuat kode…</p></div><div id="db-papan"></div></div>`);
+      subTab();
+      $('db-beri').onclick = async () => {
+        const k = $('db-wk').value.trim().toUpperCase().replace(/^WK\s*-?\s*/, 'WK-'), n = $('db-bnama').value.trim();
+        if (!/^WK-[A-Z0-9]{8}$/.test(k)) return toast('Kode Pemain harus WK- diikuti 8 huruf/angka', 3000);
+        if (!n) return toast('Isi nama untuk daftar Pentraktir');
+        try { await online.adminBeriHadiah(k, n, $('db-bpesan').value); audio.sfx.koin(); toast(`🎁 Paket Pentraktir dikirim ke ${k}. Masuk saat dia membuka game.`, 4500); ['db-wk', 'db-bnama', 'db-bpesan'].forEach((x) => ($(x).value = '')); } catch (e) { toast('Gagal: ' + e.message, 4000); }
+      };
+      $('db-tambah').onclick = async () => {
+        const n = $('db-nama').value.trim(); if (!n) return toast('Isi nama dulu.');
+        try { await online.adminTambahPendukung(n, ''); toast('Ditambahkan ke daftar Pentraktir Kopi.'); muatPapan(); } catch (e) { toast('Gagal: ' + e.message, 3500); }
+      };
+      $('db-kode').onclick = async () => {
+        try {
+          const k = await online.adminBuatKode($('db-nama').value.trim());
+          $('db-kode-hasil').innerHTML = `<div class="db-item">Kode baru: <b style="font-size:1.2em;user-select:all">${esc(k)}</b><br><small>Kirim ke pendukung. Ditukar di halaman Para Pentraktir Kopi.</small></div>`;
+          try { await navigator.clipboard.writeText(k); toast('Kode disalin.'); } catch {}
+          muatPapan();
+        } catch (e) { toast('Gagal: ' + e.message, 3500); }
+      };
+      const muatTanpa = async () => {
+        try {
+          const t = await online.adminTanpaKode();
+          $('db-tanpa').innerHTML = t.length ? t.map((x) => `<div class="db-item db-tk"><div><b>${esc(x.nama)}</b> · Rp${(x.jumlah || 0).toLocaleString('id-ID')}<br><small>${new Date(x.waktu).toLocaleString('id-ID')}${x.pesan ? ' · “' + esc(x.pesan) + '”' : ''}</small></div><div class="db-tk-f"><input placeholder="WK-…" maxlength="14" data-wk="${x.id}"><button class="btn primary" data-hub="${x.id}">Kirim</button></div></div>`).join('') : '<p class="set-note">Semua traktiran sudah terhubung ke pemain 🎉</p>';
+          document.querySelectorAll('[data-hub]').forEach((b) => (b.onclick = async () => {
+            const k = document.querySelector(`[data-wk="${b.dataset.hub}"]`).value.trim().toUpperCase().replace(/^WK\s*-?\s*/, 'WK-');
+            if (!/^WK-[A-Z0-9]{8}$/.test(k)) return toast('Kode Pemain harus WK- diikuti 8 huruf/angka', 3000);
+            try { await online.adminHubungkan(+b.dataset.hub, k); toast(`🎁 Hadiah dikirim ke ${k}`); muatTanpa(); } catch (e) { toast('Gagal: ' + e.message, 3500); }
+          }));
+        } catch (e) { $('db-tanpa').innerHTML = `<p class="set-note">Gagal memuat: ${esc(e.message)}</p>`; }
+      };
+      const muatPapan = async () => {
+        try {
+          const ks = await online.adminDaftarKode();
+          $('db-kode-list').innerHTML = ks.length ? '<div class="set-sec">Kode KOPI terakhir</div>' + ks.map((k) => `<div class="db-row"><span style="user-select:all">${esc(k.kode)}${k.untuk ? ' · ' + esc(k.untuk) : ''}</span><b>${k.dipakai ? '✓ dipakai' : 'belum'}</b></div>`).join('') : '';
+          const p = (await online.papan()) || [];
+          $('db-papan').innerHTML = '<div class="set-sec">Daftar Pentraktir Kopi (' + p.length + ')</div>' + p.map((x) => `<div class="db-row"><span>${esc(x.nama)}</span><button class="btn mini" data-ganti="${x.id}" data-nama="${esc(x.nama)}">Ganti nama</button><button class="btn mini" data-hapus="${x.id}">Hapus</button></div>`).join('');
+          document.querySelectorAll('[data-hapus]').forEach((b) => (b.onclick = async () => { if (b.dataset.yakin !== '1') { b.dataset.yakin = '1'; b.textContent = 'Yakin?'; return; } await online.adminHapusPendukung(+b.dataset.hapus); muatPapan(); }));
+          document.querySelectorAll('[data-ganti]').forEach((b) => (b.onclick = async () => {
+            const n = prompt('Nama baru:', b.dataset.nama); if (!n || !n.trim()) return;
+            try { await online.adminUbahNama(+b.dataset.ganti, n.trim()); toast('Nama diganti'); muatPapan(); } catch (e) { toast('Gagal: ' + e.message, 3500); }
+          }));
+        } catch (e) { $('db-kode-list').innerHTML = `<p class="set-note">Gagal memuat: ${esc(e.message)}</p>`; }
+      };
+      muatTanpa(); muatPapan();
+    },
+    umum() {
+      isi(`<p class="set-note">Pengumuman muncul di <b>layar judul</b> semua pemain (maksimal 3 yang aktif). Pemain bisa menutupnya; pengumuman baru akan muncul lagi.</p>
+        <div class="db-form"><input id="um-judul" placeholder="Judul, contoh: Update Malam KopiKita!" maxlength="80"><textarea id="um-isi" placeholder="Isi pengumuman" maxlength="600" rows="4"></textarea>
+        <input id="um-tautan" placeholder="Tautan (opsional), contoh https://threads.net/@ahmddzul" maxlength="200">
+        <label class="db-pil-hari">Tampil selama <select id="um-hari"><option value="1">1 hari</option><option value="3">3 hari</option><option value="7" selected>7 hari</option><option value="30">30 hari</option><option value="0">Sampai dimatikan</option></select></label></div>
+        <div class="set-grid"><button class="btn" id="um-pratinjau">👁 Pratinjau</button><button class="btn primary" id="um-kirim">📢 Umumkan</button></div>
+        <div class="set-sec">Riwayat</div><div id="um-daftar"><p class="set-note">Memuat…</p></div>`);
+      const muat = async () => {
+        try {
+          const a = await online.adminPengumumanDaftar();
+          $('um-daftar').innerHTML = a.length ? a.map((x) => { const habis = x.sampai && new Date(x.sampai) < new Date(); const on = x.aktif && !habis;
+            return `<div class="db-item"><b>${esc(x.judul)}</b> <small class="db-status ${on ? 'on' : ''}">${on ? '● tampil' : habis ? 'kedaluwarsa' : 'dimatikan'}</small><br><small>${new Date(x.created_at).toLocaleString('id-ID')}${x.sampai ? ' · sampai ' + new Date(x.sampai).toLocaleDateString('id-ID') : ''}</small><p>${esc(x.isi)}</p>${on ? `<button class="btn mini" data-mati="${x.id}">Matikan</button>` : !habis ? `<button class="btn mini" data-nyala="${x.id}">Tampilkan lagi</button>` : ''}</div>`; }).join('') : '<p class="set-note">Belum ada pengumuman.</p>';
+          document.querySelectorAll('[data-mati],[data-nyala]').forEach((b) => (b.onclick = async () => { try { await online.adminPengumumanAktif(+(b.dataset.mati || b.dataset.nyala), !!b.dataset.nyala); muat(); } catch (e) { toast('Gagal: ' + e.message, 3500); } }));
+        } catch (e) { $('um-daftar').innerHTML = `<p class="set-note">Gagal memuat: ${esc(e.message)}</p>`; }
+      };
+      const ambil = () => ({ judul: $('um-judul').value.trim(), isi: $('um-isi').value.trim(), tautan: $('um-tautan').value.trim() });
+      $('um-pratinjau').onclick = () => { const x = ambil(); if (!x.judul || !x.isi) return toast('Isi judul dan isi dulu'); tampilPengumuman([{ id: 0, ...x }], true); };
+      $('um-kirim').onclick = async () => {
+        const x = ambil(); if (!x.judul || !x.isi) return toast('Isi judul dan isi dulu');
+        if (x.tautan && !/^https?:\/\//.test(x.tautan)) return toast('Tautan harus diawali https://');
+        if ($('um-kirim').dataset.yakin !== '1') { $('um-kirim').dataset.yakin = '1'; $('um-kirim').textContent = 'Yakin umumkan ke semua pemain?'; return; }
+        try { await online.adminPengumumanSimpan(x.judul, x.isi, x.tautan, +$('um-hari').value); toast('📢 Pengumuman tayang di layar judul pemain', 3500); ['um-judul', 'um-isi', 'um-tautan'].forEach((k) => ($(k).value = '')); $('um-kirim').dataset.yakin = ''; $('um-kirim').textContent = '📢 Umumkan'; muat(); } catch (e) { toast('Gagal: ' + e.message, 3500); }
+      };
+      muat();
+    },
+  };
+  function subTab() {
+    document.querySelectorAll('.db-sub button').forEach((b) => (b.onclick = () => {
+      document.querySelectorAll('.db-sub button').forEach((x) => x.classList.toggle('on', x === b));
+      document.querySelectorAll('#db-isi [data-p]').forEach((p) => (p.hidden = p.dataset.p !== b.dataset.s));
+    }));
+  }
+  function isiTab(k) { (TABS[k] || TABS.ringkas)(); }
+  isiTab(tab);
+}
+
+// ---------- PENGUMUMAN DI LAYAR JUDUL ----------
+function tampilPengumuman(list, pratinjau) {
+  let ditutup = []; try { ditutup = JSON.parse(localStorage.getItem('warkop-umum-tutup') || '[]'); } catch {}
+  const ada = (list || []).filter((x) => pratinjau || !ditutup.includes(x.id));
+  let el = document.getElementById('umum');
+  if (!ada.length) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'umum'; (document.getElementById('scr-title') || document.body).appendChild(el); }
+  if (pratinjau) { el.classList.add('pratinjau'); }
+  el.innerHTML = ada.slice(0, 3).map((x) => `<div class="umum-kartu" data-id="${x.id}"><button class="umum-x" aria-label="Tutup">✕</button><b>📢 ${esc(x.judul)}</b><p>${esc(x.isi).replace(/\n/g, '<br>')}</p>${x.tautan ? `<a class="btn mini" href="${esc(x.tautan)}" target="_blank" rel="noopener">Buka tautan</a>` : ''}${pratinjau ? '<small>Pratinjau, belum terkirim</small>' : ''}</div>`).join('');
+  if (pratinjau) { show('modal', false); show('scr-title'); }
+  el.querySelectorAll('.umum-x').forEach((b) => (b.onclick = () => {
+    const k = b.closest('.umum-kartu'), id = +k.dataset.id;
+    if (!pratinjau && id) { try { localStorage.setItem('warkop-umum-tutup', JSON.stringify([...ditutup, id].slice(-30))); } catch {} }
+    k.remove(); if (!el.children.length) el.remove();
+  }));
+}
+async function cekPengumuman() {
+  if (!online.aktif || store.UJI && !location.search.includes('umum')) return;
+  tampilPengumuman(await online.pengumuman());
+}
+
+// ---------- PAPAN LANGGANAN (pendukung Saweria) ----------
+async function cekHadiah() {
+  const h = await online.klaimHadiah();
+  if (!h.length || !S) return;
+  S.alat = S.alat || {}; h.forEach((x) => (S.alat[x] = true)); S.flags.pendukung = true; store.save(S); hiasWarkop();
+  audio.sfx.bintang(3); S.flags.info_paket = false; simpan(); toast('✨ Terima kasih sudah traktir kopi! Paket Pentraktir terpasang di warkopmu.', 5000); setTimeout(infoPaket, 1500);
+}
+// ---------- TRAKTIR: semua tombol Saweria lewat sini, supaya Kode Pemain tidak lupa ditempel ----------
+const SAWERIA = 'https://saweria.co/ahmddzul';
+function bukaTraktir() {
+  const kode = online.kodePemain();
+  online.track('cta_emas', S && S.malam, { tahap: 'panduan_traktir' });
+  bukaModal(`<h3>☕ Traktir Kopi Developer</h3>
+    <div class="tr-wajib">⚠️ <b>Jangan lupa:</b> tempel kode ini di kolom <b>Pesan</b> Saweria. Tanpa kode, hadiahmu <b>tidak bisa masuk otomatis</b>.</div>
+    <div class="tr-kode" id="tr-kode">${kode}</div>
+    <ol class="tr-langkah">
+      <li>Ketuk tombol kuning di bawah. Kode <b>otomatis tersalin</b> dan Saweria terbuka.</li>
+      <li>Di Saweria, isi nominal dan namamu.</li>
+      <li>Di kolom <b>Pesan</b>, tahan jari lalu pilih <b>Tempel / Paste</b>.</li>
+      <li>Pastikan kode <b>${kode}</b> terlihat di pesan, lalu kirim.</li>
+    </ol>
+    <div class="tr-contoh"><small>Contoh isi kolom Pesan:</small><div><b>${kode}</b> semangat bikin gamenya!</div></div>
+    <button class="btn saweria" id="tr-buka">📋 Salin Kode & Buka Saweria</button>
+    <p class="set-note">Hadiah masuk otomatis saat kamu kembali ke game (biasanya kurang dari 1 menit).</p>`);
+  // semua dilakukan langsung di dalam ketukan (tanpa menunggu), supaya Safari/iPhone tidak memblokir tab Saweria
+  $('tr-buka').onclick = () => {
+    let tersalin = false;
+    try { const r = document.createRange(); r.selectNodeContents($('tr-kode')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); tersalin = document.execCommand('copy'); } catch {}
+    try { navigator.clipboard.writeText(kode).catch(() => {}); tersalin = true; } catch {}
+    toast(tersalin ? `✅ ${kode} tersalin. Tempel di kolom PESAN Saweria.` : `Salin manual kode ${kode}, lalu tempel di kolom PESAN.`, 4000);
+    try { sessionStorage.setItem('warkop-traktir', String(Date.now())); } catch {}
+    window.open(SAWERIA, '_blank', 'noopener');
+  };
+}
+// lupa menempel kode: cocokkan nama + nominal traktiran sendiri
+function bukaKlaimLupa() {
+  bukaModal(`<h3>😅 Lupa tempel kode?</h3><p>Tenang, klaim sendiri di sini. Isi <b>persis</b> seperti saat traktir di Saweria:</p>
+    <div class="set-sec">Nama yang kamu tulis di Saweria</div><div class="pp-tukar"><input id="kl-nama" maxlength="40" placeholder="contoh: Dika" autocomplete="off"></div>
+    <div class="set-sec">Nominal traktiran (Rp)</div><div class="pp-tukar"><input id="kl-jumlah" inputmode="numeric" placeholder="contoh: 50.000" autocomplete="off"></div>
+    <button class="btn primary" id="kl-kirim">Klaim Hadiah</button><p class="set-note" id="kl-info">Berlaku untuk traktiran 14 hari terakhir. Nominal dipakai sebagai bukti, jadi tidak ada yang bisa mengaku-aku traktiranmu.</p>`);
+  $('kl-kirim').onclick = async () => {
+    const nama = $('kl-nama').value.trim(), jumlah = parseInt($('kl-jumlah').value.replace(/[^0-9]/g, ''), 10);
+    if (!nama || !jumlah) { $('kl-info').textContent = 'Nama dan nominal wajib diisi.'; return; }
+    $('kl-kirim').disabled = true;
+    try {
+      const h = await online.klaimLupa(nama, jumlah);
+      online.track('cta_emas', S && S.malam, { tahap: 'klaim_lupa', hasil: h });
+      if (h === 'ok') { $('kl-info').textContent = '✅ Ketemu! Hadiahmu sedang dipasang…'; await cekHadiah(); }
+      else if (h === 'terlalu_sering') $('kl-info').textContent = 'Sudah 5 kali mencoba hari ini. Coba lagi besok, atau DM @ahmddzul di Instagram.';
+      else $('kl-info').innerHTML = `Belum ketemu. Cek lagi: nama harus <b>sama persis</b> dengan di Saweria, nominal <b>persis</b> sama dengan yang kamu kirim. Kalau traktirannya lebih dari 14 hari lalu atau masih gagal, DM <a href="https://instagram.com/ahmddzul" target="_blank" rel="noopener">@ahmddzul</a> dengan kode <b style="user-select:all">${online.kodePemain()}</b>.`;
+    } catch (e) { $('kl-info').textContent = 'Gagal: ' + e.message; }
+    if ($('kl-kirim')) $('kl-kirim').disabled = false;
+  };
+}
+// kembali dari Saweria: ingatkan sekali lagi soal kode, dan cek hadiah
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  let t = 0; try { t = +sessionStorage.getItem('warkop-traktir') || 0; } catch {}
+  if (!t || Date.now() - t > 60 * 60 * 1000) return;
+  try { sessionStorage.removeItem('warkop-traktir'); } catch {}
+  const kode = online.kodePemain();
+  bukaModal(`<h3>☕ Makasih sudah mampir ke Saweria!</h3>
+    <p>Tadi kamu menempel kode <b>${kode}</b> di kolom Pesan?</p>
+    <button class="btn primary" id="tk-sudah">✅ Sudah, kodenya ikut terkirim</button>
+    <button class="btn" id="tk-lupa">😅 Lupa menempel kode</button>
+    <p class="set-note" id="tk-info"></p>`);
+  $('tk-sudah').onclick = () => { $('tk-info').textContent = 'Siap! Hadiah dicek otomatis. Kalau belum masuk dalam beberapa menit, buka game lagi.'; cekHadiah(); setTimeout(cekHadiah, 20000); setTimeout(cekHadiah, 60000); };
+  $('tk-lupa').onclick = () => bukaKlaimLupa();
+});
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[href*="saweria.co"]');
+  if (!a) return;
+  e.preventDefault(); audio.sfx.tap(); bukaTraktir();
+}, true);
+async function bukaPapan() {
+  bukaModal(`<h3>📜 Para Pentraktir Kopi</h3><p class="set-note">Terima kasih untuk semua yang sudah mentraktir kopi developer. Warkop ini tetap buka berkat kalian ☕</p><div id="pp-isi"><p class="set-note">Memuat…</p></div>
+    <div class="set-sec">${adalahPentraktir() ? 'Paket Pentraktir kamu' : 'Yang kamu dapat'}</div>${paketHTML()}
+    ${adalahPentraktir() ? '<button class="btn" id="pp-cameo">🎭 Ubah nama & karakter cameo</button><button class="btn" id="pp-spanduk">✏️ Ganti tulisan spanduk</button>' : ''}
+    <a class="btn saweria" href="https://saweria.co/ahmddzul" target="_blank" rel="noopener">☕ Traktir Kopi Developer</a>
+    <p class="set-note">Traktiran berapa pun dapat <b>paket lengkap</b>, <b>otomatis</b>, asal Kode Pemainmu ditempel di kolom <b>Pesan</b> Saweria:</p>
+    <div class="pp-kode"><b>${online.kodePemain()}</b><button class="btn" id="pp-salin">Cara Traktir</button></div>
+    <p class="set-note">Hadiah masuk saat game dibuka lagi (paling lambat beberapa menit).</p>
+    <button class="btn" id="pp-lupa">😅 Sudah traktir tapi lupa tempel kode?</button>
+    <div class="set-sec">Punya kode hadiah?</div>
+    <div class="pp-tukar"><input id="pp-kode" placeholder="KOPI-XXXXXX" autocomplete="off" autocapitalize="characters"><button class="btn primary" id="pp-tukar">Tukar</button></div>`);
+  if ($('pp-spanduk')) $('pp-spanduk').onclick = () => gantiSpanduk();
+  if ($('pp-cameo')) $('pp-cameo').onclick = () => ubahCameo();
+  $('pp-salin').onclick = () => bukaTraktir();
+  $('pp-lupa').onclick = () => bukaKlaimLupa();
+  cekHadiah();
+  $('pp-tukar').onclick = async () => {
+    const k = $('pp-kode').value.trim(); if (!k) return;
+    $('pp-tukar').disabled = true;
+    try {
+      const h = await online.tukarKode(k);
+      if (!h) toast('Kode salah atau sudah pernah dipakai.', 3000);
+      else { S.alat = S.alat || {}; S.alat[h] = true; S.flags.pendukung = true; store.save(S); hiasWarkop(); audio.sfx.bintang(3); toast('✨ Paket Pentraktir terpasang di warkopmu! Terima kasih ☕', 4500); S.flags.info_paket = false; setTimeout(infoPaket, 1500); $('pp-kode').value = ''; }
+    } catch (e) { toast('Gagal: ' + e.message, 6000); }
+    $('pp-tukar').disabled = false;
+  };
+  const d = await online.papan();
+  const el = $('pp-isi'); if (!el) return;
+  el.innerHTML = d === null ? '<p class="set-note">Butuh internet untuk melihat papan.</p>'
+    : d.length ? `<div class="pp-list">${d.map((x) => `<div class="pp-item"><b><img src="assets/lencana/pendukung.webp" alt="" style="width:7cqw;height:7cqw">${esc(x.nama)}</b>${x.pesan ? `<small>“${esc(x.pesan)}”</small>` : ''}</div>`).join('')}</div>`
+    : '<p class="set-note">Belum ada nama di sini. Jadilah Pentraktir Kopi pertama!</p>';
+}
+
+// ---------- MODAL: BUKU CATATAN & PENGATURAN ----------
+function bukaModal(html) { $('modal-body').innerHTML = html; show('modal'); }
+$('modal-x').onclick = () => show('modal', false);
+$('modal').onclick = (e) => { if (e.target.id === 'modal') show('modal', false); };
+
+$('btn-buku').onclick = () => {
+  audio.sfx.halaman(); $('btn-buku').classList.remove('baru');
+  const n = S.notes || {};
+  const order = ['langganan', 'mbah_kus', 'jali', 'rina', 'dodi', 'sosok'];
+  const ids = [...order.filter((k) => n[k]), ...Object.keys(n).filter((k) => !order.includes(k))];
+  const fmt = (id, t) => {
+    let h = esc(t);
+    h = S.flags.sosok_benar && id === 'mbah_kus' ? h.replace(/~~(.+?)~~/g, '<span class="terungkap">$1</span>') : h.replace(/~~(.+?)~~/g, '<span class="coret">$1</span>');
+    return h;
+  };
+  bukaModal(`<h3>📖 Buku Catatan</h3><div class="buku-page">${ids.length ? ids.map((id) => `<h4>${esc(n[id].title)}</h4>${fmt(id, n[id].text)}`).join('') : 'Masih kosong.'}</div>`);
+};
+
+$('btn-setting').onclick = () => { audio.sfx.tap(); bukaSetting(); };
+function bukaSetting() {
+  bukaModal(`
+    <h3>⚙ Pengaturan</h3>
+    <div class="set-row"><span>Musik</span><input type="range" id="st-musik" min="0" max="1" step="0.05" value="${SET.musik ?? 0.6}"></div>
+    <div class="set-row"><span>Efek suara</span><input type="range" id="st-sfx" min="0" max="1" step="0.05" value="${SET.sfx}"></div>
+    <div class="set-row"><span>Suasana malam</span><input type="range" id="st-amb" min="0" max="1" step="0.05" value="${SET.amb}"></div>
+    <div class="set-row"><span>Teks lebih besar</span><input type="checkbox" id="st-teks" ${SET.teksBesar ? 'checked' : ''}></div>
+    ${adalahPentraktir() ? '<div class="set-row"><span>Tulisan spanduk ✨</span><button class="btn small" id="st-spanduk">Ganti</button></div><div class="set-row"><span>Nama & karakter cameo 🎭</span><button class="btn small" id="st-cameo">Ubah</button></div>' : ''}
+    <div class="set-row"><span>Mode Santai (tanpa timer pelanggan)</span><input type="checkbox" id="st-santai" ${SET.santai ? 'checked' : ''}></div>
+    <div class="set-row"><span>Getar</span><input type="checkbox" id="st-getar" ${SET.getar ? 'checked' : ''}></div>
+    <div class="set-row"><span>Mode hemat (HP lama)</span><input type="checkbox" id="st-hemat" ${SET.hemat ? 'checked' : ''}></div>
+    <div class="set-sec">Simpanan</div>
+    <p class="set-note">Progres tersimpan otomatis. Salin Kode Simpan sebagai cadangan atau untuk pindah HP.</p>
+    <div class="set-grid">
+      <button class="btn" id="st-salin">Salin Kode Simpan</button>
+      <button class="btn" id="st-pulih">Pulihkan dari Kode</button>
+      ${bisaPasang() ? '<button class="btn" id="st-pasang">Pasang ke Layar Utama</button>' : ''}
+      <button class="btn" id="st-judul">Kembali ke Judul</button>
+    </div>
+    ${online.aktif ? `<div class="set-sec">Akun & Cloud</div><div id="st-akun"><p class="set-note">Memuat…</p></div>` : ''}
+    <div class="set-sec">Bantuan</div>
+    <div class="set-grid">
+      ${online.aktif ? '<button class="btn" id="st-lapor">Lapor Bug / Saran</button>' : ''}
+      <a class="btn" href="privasi.html" target="_blank" rel="noopener" style="text-align:center;text-decoration:none">Kebijakan Privasi</a>
+    </div>
+    ${bisaPasang() ? '<button class="btn" id="st-pasang" style="width:100%;margin-top:2cqw">📲 Pasang Game di HP</button>' : ''}
+    ${online.aktif ? '<button class="btn" id="st-papan" style="width:100%;margin-top:2cqw">📜 Para Pentraktir Kopi & Tukar Kode</button>' : ''}
+    <a class="btn saweria" href="https://saweria.co/ahmddzul" target="_blank" rel="noopener">☕ Traktir Kopi Developer</a>
+    <p class="set-note" style="text-align:center;margin-top:3cqw"><a class="kredit" href="https://instagram.com/ahmddzul" target="_blank" rel="noopener"><svg class="ig" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.3" cy="6.7" r="1.2" fill="currentColor"/></svg>Dibuat oleh @ahmddzul</a><br>Warkop Simulator v${VERSI}</p>`);
+  if (online.aktif) renderAkun();
+  if ($('st-lapor')) $('st-lapor').onclick = bukaLapor;
+  if ($('st-papan')) $('st-papan').onclick = bukaPapan;
+  if ($('st-pasang')) $('st-pasang').onclick = pasang;
+  const upd = () => { store.saveSetting(SET); applySetting(); };
+  $('st-sfx').oninput = (e) => { SET.sfx = +e.target.value; upd(); };
+  $('st-sfx').onchange = () => audio.sfx.koin();
+  $('st-musik').oninput = (e) => { SET.musik = +e.target.value; upd(); };
+  $('st-amb').oninput = (e) => { SET.amb = +e.target.value; upd(); };
+  $('st-teks').onchange = (e) => { SET.teksBesar = e.target.checked; upd(); };
+  $('st-getar').onchange = (e) => { SET.getar = e.target.checked; upd(); getar(40); };
+  $('st-hemat').onchange = (e) => { SET.hemat = e.target.checked; upd(); };
+  if ($('st-spanduk')) $('st-spanduk').onclick = () => gantiSpanduk();
+  if ($('st-cameo')) $('st-cameo').onclick = () => ubahCameo();
+  $('st-santai').onchange = (e) => { SET.santai = e.target.checked; upd(); toast(SET.santai ? '🧘 Mode Santai aktif: pelanggan sabar menunggu, tapi tidak ada tip cepat.' : '⌛ Timer pelanggan aktif lagi.', 3000); };
+  $('st-salin').onclick = async () => {
+    if (!S) return toast('Belum ada progres untuk disimpan.');
+    const kode = store.toKode(S);
+    try { await navigator.clipboard.writeText(kode); toast('Kode Simpan tersalin! Tempel di WA/Notes untuk cadangan.', 3500); }
+    catch { bukaModal(`<h3>Kode Simpan</h3><p>Salin semua teks di bawah:</p><textarea readonly>${esc(kode)}</textarea>`); }
+  };
+  $('st-pulih').onclick = () => {
+    bukaModal(`<h3>Pulihkan Progres</h3><p>Tempel Kode Simpan kamu di sini. Progres di HP ini akan diganti.</p><textarea id="st-kode" placeholder="WARKOP-…"></textarea><button class="btn primary" id="st-kode-ok">Pulihkan</button>`);
+    $('st-kode-ok').onclick = () => {
+      try { S = store.fromKode($('st-kode').value); S.inVisit = false; REPLAY = null; store.save(S); show('modal', false); toast('Progres berhasil dipulihkan!'); showTitle(); }
+      catch (e) { toast(e.message, 3500); }
+    };
+  };
+  if ($('st-pasang')) $('st-pasang').onclick = () => pasang();
+  $('st-judul').onclick = () => { show('modal', false); if (S && S.inVisit) toast('Progres tersimpan sampai pelanggan terakhir.'); location.reload(); };
+}
+
+// catat klik dukungan & kredit (untuk dasbor)
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a.saweria, a.kredit');
+  if (a && !store.UJI) online.track(a.classList.contains('saweria') ? 'klik_saweria' : 'klik_kredit', S && S.malam);
+});
